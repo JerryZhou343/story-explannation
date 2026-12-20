@@ -1,0 +1,20 @@
+{
+  "name": "@story-diff/media",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@story-diff/core": "*",
+    "cheerio": "^1.0.0",
+    "execa": "^9.5.2",
+    "fast-glob": "^3.3.3",
+    "fast-xml-parser": "^4.5.1",
+    "fflate": "^0.8.2",
+    "iconv-lite": "^0.6.3",
+    "jschardet": "^3.1.4",
+    "pdf-to-img": "^7.0.2",
+    "sharp": "^0.33.5"
+  }
+}

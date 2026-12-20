@@ -1,0 +1,13 @@
+{
+  "name": "@story-diff/cli",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/main.ts"
+  },
+  "dependencies": {
+    "@story-diff/core": "*",
+    "@story-diff/media": "*",
+    "commander": "^13.1.0"
+  }
+}

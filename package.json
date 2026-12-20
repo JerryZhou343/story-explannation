@@ -1,0 +1,29 @@
+{
+  "name": "story-diff-video",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "templates/remotion"
+  ],
+  "scripts": {
+    "story-diff": "tsx packages/cli/src/main.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "export-schemas": "tsx packages/core/src/export-schemas.ts"
+  },
+  "dependencies": {
+    "commander": "^13.1.0",
+    "execa": "^9.5.2",
+    "fast-glob": "^3.3.3",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.1",
+    "pdf-lib": "^1.17.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5",
+    "zod-to-json-schema": "^3.24.5"
+  }
+}
