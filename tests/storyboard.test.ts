@@ -139,7 +139,10 @@ describe("storyboard validation", () => {
         }
       ]
     };
-    const issues = validateStoryboard(storyboard, script, emptyEvidence, DEFAULT_CONFIG);
+    const issues = validateStoryboard(storyboard, script, emptyEvidence, {
+      ...DEFAULT_CONFIG,
+      clips: { ...DEFAULT_CONFIG.clips, allowAdjacentOriginalClips: false }
+    });
     expect(issues.map((issue) => issue.code)).toEqual(
       expect.arrayContaining(["beat_missing", "narration_mismatch", "adjacent_original_clips"])
     );
@@ -182,7 +185,15 @@ describe("storyboard validation", () => {
         }
       ]
     };
-    const issues = validateStoryboard(storyboard, script, emptyEvidence, DEFAULT_CONFIG);
+    const issues = validateStoryboard(storyboard, script, emptyEvidence, {
+      ...DEFAULT_CONFIG,
+      clips: { ...DEFAULT_CONFIG.clips, maxSeconds: 8 },
+      pacing: {
+        ...DEFAULT_CONFIG.pacing,
+        minOriginalRatioWhenAnimeAvailable: 0,
+        maxNonOriginalRatio: 1
+      }
+    });
     expect(issues.map((issue) => issue.code)).toEqual(
       expect.arrayContaining([
         "duplicate_shot_id",
@@ -249,7 +260,10 @@ describe("storyboard validation", () => {
       projectDir,
       workTitle: "测试",
       scope: "episode",
-      scopeLabel: "第 1 集"
+      scopeLabel: "第 1 集",
+      configOverrides: {
+        clips: { allowAdjacentOriginalClips: false }
+      }
     });
     await writeJsonAtomic(
       path.join(projectDir, "analysis/evidence.json"),

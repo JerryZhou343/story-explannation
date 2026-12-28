@@ -1,4 +1,5 @@
 export * from "./config";
+export * from "./duration";
 export * from "./io";
 export * from "./state";
 export * from "./schemas";

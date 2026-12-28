@@ -3,7 +3,7 @@ import { GateIdSchema, StageIdSchema } from "./schemas/common";
 
 export const STAGE_ORDER = [
   "init", "intake", "research", "diff_matrix", "plan", "script", "storyboard",
-  "assets", "voiceover", "subtitles", "timeline", "render", "release_qa"
+  "assets", "voiceover", "subtitles", "timeline", "cover", "render", "release_qa"
 ] as const;
 
 export const STAGE_DEPENDENCIES: Record<z.infer<typeof StageIdSchema>, z.infer<typeof StageIdSchema>[]> = {
@@ -18,13 +18,15 @@ export const STAGE_DEPENDENCIES: Record<z.infer<typeof StageIdSchema>, z.infer<t
   voiceover: ["script"],
   subtitles: ["voiceover"],
   timeline: ["assets", "subtitles"],
-  render: ["timeline"],
-  release_qa: ["render"]
+  cover: ["timeline"],
+  render: ["cover"],
+  release_qa: ["render", "cover"]
 };
 
 export const GATE_STAGE = {
   topic: "plan",
   script: "script",
+  cover: "cover",
   render: "timeline"
 } as const;
 
@@ -32,7 +34,7 @@ export const STAGE_REQUIRED_GATES: Partial<Record<z.infer<typeof StageIdSchema>,
   script: ["topic"],
   storyboard: ["script"],
   voiceover: ["script"],
-  render: ["render"]
+  render: ["render", "cover"]
 };
 
 export const STAGE_ARTIFACT_PATHS = {
@@ -47,6 +49,7 @@ export const STAGE_ARTIFACT_PATHS = {
   voiceover: "assets/voice-timing.json",
   subtitles: "assets/subtitles.json",
   timeline: "render/timeline.json",
+  cover: "render/cover.png",
   render: "render/final.mp4",
   release_qa: "reports/qa-report.json"
 } as const;
@@ -80,6 +83,7 @@ const StageRecordsSchema = z.object({
   voiceover: StageRecordSchema,
   subtitles: StageRecordSchema,
   timeline: StageRecordSchema,
+  cover: StageRecordSchema,
   render: StageRecordSchema,
   release_qa: StageRecordSchema
 }).strict();
@@ -87,16 +91,80 @@ const StageRecordsSchema = z.object({
 const GateRecordsSchema = z.object({
   topic: GateRecordSchema,
   script: GateRecordSchema,
+  cover: GateRecordSchema,
   render: GateRecordSchema
 }).strict();
 
-export const ProjectStateSchema = z.object({
+const ProjectStateObjectSchema = z.object({
   version: z.literal(1),
   projectId: z.string().min(1),
   stages: StageRecordsSchema,
   gates: GateRecordsSchema,
   updatedAt: z.string().datetime()
 }).strict();
+
+function migrateLegacyProjectState(value: unknown): unknown {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return value;
+  }
+  const state = structuredClone(value) as Record<string, unknown>;
+  const stages = typeof state.stages === "object" && state.stages !== null
+    ? state.stages as Record<string, unknown>
+    : null;
+  const gates = typeof state.gates === "object" && state.gates !== null
+    ? state.gates as Record<string, unknown>
+    : null;
+  if (!stages || !gates || stages.cover !== undefined || gates.cover !== undefined) {
+    return state;
+  }
+
+  const renderStage = stages.render as { status?: unknown; revision?: unknown } | undefined;
+  const releaseStage = stages.release_qa as { status?: unknown; revision?: unknown } | undefined;
+  const migratedComplete =
+    renderStage?.status === "complete" ||
+    releaseStage?.status === "complete" ||
+    gates.render !== undefined &&
+      typeof gates.render === "object" &&
+      gates.render !== null &&
+      (gates.render as { status?: unknown }).status === "approved";
+  const revision = migratedComplete
+    ? Math.max(
+        1,
+        typeof renderStage?.revision === "number" ? renderStage.revision : 1,
+        typeof releaseStage?.revision === "number" ? releaseStage.revision : 1
+      )
+    : 0;
+  const updatedAt = typeof state.updatedAt === "string"
+    ? state.updatedAt
+    : new Date().toISOString();
+
+  stages.cover = {
+    status: migratedComplete ? "complete" : "pending",
+    revision,
+    artifactPaths: migratedComplete ? [STAGE_ARTIFACT_PATHS.cover] : [],
+    artifactHashes: {},
+    retryCount: 0,
+    lastError: null,
+    updatedAt
+  };
+  gates.cover = migratedComplete
+    ? {
+        status: "approved",
+        approvedRevision: revision,
+        approvedAt: updatedAt
+      }
+    : {
+        status: "pending",
+        approvedRevision: null,
+        approvedAt: null
+      };
+  return state;
+}
+
+export const ProjectStateSchema = z.preprocess(
+  migrateLegacyProjectState,
+  ProjectStateObjectSchema
+);
 
 export type StageId = z.infer<typeof StageIdSchema>;
 export type GateId = z.infer<typeof GateIdSchema>;
@@ -120,6 +188,7 @@ export function createInitialState(projectId: string, now = new Date().toISOStri
     gates: {
       topic: { status: "pending", approvedRevision: null, approvedAt: null },
       script: { status: "pending", approvedRevision: null, approvedAt: null },
+      cover: { status: "pending", approvedRevision: null, approvedAt: null },
       render: { status: "pending", approvedRevision: null, approvedAt: null }
     },
     updatedAt: now

@@ -2,6 +2,7 @@ import argparse
 import inspect
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -28,6 +29,37 @@ def write_json_atomic(file_path, payload):
             temp.unlink()
 
 
+def normalize_audio_loudness(output_path):
+    temp = output_path.with_name(f".{output_path.name}.norm.wav")
+    try:
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(output_path),
+                "-af",
+                "loudnorm=I=-16:TP=-1.5:LRA=11",
+                "-ar",
+                "44100",
+                str(temp),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        os.replace(temp, output_path)
+    except Exception as error:
+        raise RuntimeError(f"failed to normalize generated audio loudness: {error}") from error
+    finally:
+        if temp.exists():
+            temp.unlink()
+
+
 def load_model(request):
     repo_path = request.get("repoPath")
     if repo_path:
@@ -42,6 +74,7 @@ def load_model(request):
         "model_dir": request.get("modelDir"),
         "cfg_path": request.get("cfgPath"),
         "device": request.get("device"),
+        "use_fp16": str(request.get("device", "")).startswith("cuda"),
     }
     kwargs = supported_kwargs(cls.__init__, desired)
     return cls(**kwargs)
@@ -102,10 +135,12 @@ def main():
                     "text": text,
                     "output_path": str(output_path),
                     "verbose": False,
+                    "num_beams": 1,
                 })
                 model.infer(**infer_kwargs)
                 if not output_path.is_file() or output_path.stat().st_size == 0:
                     raise RuntimeError("IndexTTS did not create a non-empty audio file")
+                normalize_audio_loudness(output_path)
                 response["segments"].append({
                     "id": segment_id,
                     "path": str(output_path),

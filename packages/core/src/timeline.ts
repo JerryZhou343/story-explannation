@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import type { EffectiveConfig } from "./config";
 import { evaluateClipPolicy, type PolicyShot } from "./clip-policy";
+import { resolveDurationWindow } from "./duration";
 import { auditScript } from "./fact-audit";
 import { sha256File } from "./io";
 import { validateAudioLicenses } from "./licensing";
@@ -45,6 +46,8 @@ export type TimelineBuildInput = {
   subtitles: SubtitleFile;
   assets: AssetManifest;
   evidence: EvidenceStore;
+  expectedDurationSeconds?: number;
+  hasAnimeSource?: boolean;
 };
 
 export type PreRenderValidationInput = {
@@ -55,6 +58,8 @@ export type PreRenderValidationInput = {
   voiceTiming: VoiceTiming;
   subtitles: SubtitleFile;
   config: EffectiveConfig;
+  expectedDurationSeconds?: number;
+  hasAnimeSource?: boolean;
 };
 
 function timelineIssue(code: string, message: string): QaIssue {
@@ -80,13 +85,12 @@ function toPolicyShots(shots: Timeline["shots"]): PolicyShot[] {
   return shots.map((shot, index) => ({
     id: shot.id,
     order: index,
-    startSeconds: shot.visual.type === "original_clip"
-      ? shot.visual.startSeconds
-      : shot.startSeconds,
-    endSeconds: shot.visual.type === "original_clip"
-      ? shot.visual.endSeconds
-      : shot.endSeconds,
-    kind: shot.visual.type === "original_clip" ? "original_clip" : "other"
+    startSeconds: shot.startSeconds,
+    endSeconds: shot.endSeconds,
+    kind: shot.visual.type === "original_clip" ? "original_clip" : "other",
+    ...(shot.visual.type === "original_clip"
+      ? { clipDurationSeconds: shot.visual.endSeconds - shot.visual.startSeconds }
+      : {})
   }));
 }
 
@@ -233,6 +237,7 @@ export function buildTimeline(input: TimelineBuildInput): {
   const timelineShots: Timeline["shots"] = [];
   const audio: Timeline["audio"] = [];
   const beatStarts = new Map<string, number>();
+  const beatEnds = new Map<string, number>();
   let cursor = 0;
 
   for (const beat of beats) {
@@ -300,6 +305,7 @@ export function buildTimeline(input: TimelineBuildInput): {
     }
 
     cursor = shotStart;
+    beatEnds.set(beat.id, roundSeconds(cursor));
     const desiredAudioEnd = roundSeconds(beatStart + voice.durationSeconds);
     const audioEnd = desiredAudioEnd > beatStart
       ? Math.min(desiredAudioEnd, cursor)
@@ -323,6 +329,48 @@ export function buildTimeline(input: TimelineBuildInput): {
   }
 
   for (const external of input.assets.assets.filter((asset) => asset.kind === "audio")) {
+    if (external.audioPlacement) {
+      const startSeconds = beatStarts.get(external.audioPlacement.startBeatId);
+      const endSeconds = beatEnds.get(external.audioPlacement.endBeatId);
+      if (startSeconds === undefined || endSeconds === undefined || endSeconds <= startSeconds) {
+        issues.push(timelineIssue(
+          "orphan_audio_asset",
+          `背景音乐 ${external.id} 的脚本段范围无效: ${external.audioPlacement.startBeatId}–${external.audioPlacement.endBeatId}`
+        ));
+        continue;
+      }
+      if (
+        external.durationSeconds !== undefined &&
+        endSeconds - startSeconds > external.durationSeconds + TIMELINE_TOLERANCE_SECONDS
+      ) {
+        issues.push(timelineIssue(
+          "audio_placement_exceeds_duration",
+          `背景音乐 ${external.id} 需要 ${(endSeconds - startSeconds).toFixed(2)} 秒，但素材只有 ${external.durationSeconds.toFixed(2)} 秒`
+        ));
+      }
+      audio.push({
+        id: `audio_${external.id}`,
+        beatId: external.audioPlacement.startBeatId,
+        assetId: external.id,
+        path: external.path,
+        startSeconds,
+        endSeconds,
+        volume: external.audioPlacement.volume,
+        ...(external.audioPlacement.fadeInSeconds !== undefined
+          ? { fadeInSeconds: external.audioPlacement.fadeInSeconds }
+          : {}),
+        ...(external.audioPlacement.fadeOutSeconds !== undefined
+          ? { fadeOutSeconds: external.audioPlacement.fadeOutSeconds }
+          : {}),
+        ...(external.audioPlacement.duckUnderVoice !== undefined
+          ? { duckUnderVoice: external.audioPlacement.duckUnderVoice }
+          : {}),
+        ...(external.audioPlacement.mood !== undefined
+          ? { mood: external.audioPlacement.mood }
+          : {})
+      });
+      continue;
+    }
     const matchingShot = external.shotId === null
       ? undefined
       : timelineShots.find((shot) => shot.id === external.shotId);
@@ -376,7 +424,12 @@ export function buildTimeline(input: TimelineBuildInput): {
       .map((cue) => cue.id);
   }
 
-  const clipStats = evaluateClipPolicy(toPolicyShots(timelineShots), cursor, input.config);
+  const clipStats = evaluateClipPolicy(
+    toPolicyShots(timelineShots),
+    cursor,
+    input.config,
+    { hasAnimeSource: input.hasAnimeSource }
+  );
   const timeline = TimelineSchema.parse({
     version: 1,
     width: input.config.video.width,
@@ -386,17 +439,23 @@ export function buildTimeline(input: TimelineBuildInput): {
     shots: timelineShots,
     audio,
     subtitles: shiftedSubtitles,
-    clipStats
+    clipStats,
+    ducking: {
+      depthDb: input.config.audio.duckUnderVoiceDb,
+      attackSeconds: input.config.audio.duckAttackSeconds,
+      releaseSeconds: input.config.audio.duckReleaseSeconds
+    }
   });
 
   issues.push(...clipStats.violations);
+  const durationWindow = resolveDurationWindow(input.config, input.expectedDurationSeconds);
   if (
-    cursor < input.config.video.targetMinSeconds ||
-    cursor > input.config.video.targetMaxSeconds
+    cursor < durationWindow.targetMinSeconds ||
+    cursor > durationWindow.targetMaxSeconds
   ) {
     issues.push(timelineIssue(
       "duration_out_of_range",
-      `成片总时长 ${cursor.toFixed(2)} 秒不在目标范围 ${input.config.video.targetMinSeconds}–${input.config.video.targetMaxSeconds} 秒`
+      `成片总时长 ${cursor.toFixed(2)} 秒不在目标范围 ${durationWindow.targetMinSeconds}–${durationWindow.targetMaxSeconds} 秒`
     ));
   }
   return { timeline, issues };
@@ -405,20 +464,22 @@ export function buildTimeline(input: TimelineBuildInput): {
 export function validatePreRender(input: PreRenderValidationInput): QaReport {
   const { timeline, config } = input;
   const issues: QaIssue[] = [];
+  const durationWindow = resolveDurationWindow(config, input.expectedDurationSeconds);
 
   if (
-    timeline.durationSeconds < config.video.targetMinSeconds ||
-    timeline.durationSeconds > config.video.targetMaxSeconds
+    timeline.durationSeconds < durationWindow.targetMinSeconds ||
+    timeline.durationSeconds > durationWindow.targetMaxSeconds
   ) {
     issues.push(timelineIssue(
       "duration_out_of_range",
-      `成片总时长 ${timeline.durationSeconds.toFixed(2)} 秒不在目标范围 ${config.video.targetMinSeconds}–${config.video.targetMaxSeconds} 秒`
+      `成片总时长 ${timeline.durationSeconds.toFixed(2)} 秒不在目标范围 ${durationWindow.targetMinSeconds}–${durationWindow.targetMaxSeconds} 秒`
     ));
   }
   const recomputedClipStats = evaluateClipPolicy(
     toPolicyShots(timeline.shots),
     timeline.durationSeconds,
-    config
+    config,
+    { hasAnimeSource: input.hasAnimeSource }
   );
   issues.push(...recomputedClipStats.violations);
   if (!clipStatsMatch(timeline.clipStats, recomputedClipStats)) {
@@ -428,7 +489,9 @@ export function validatePreRender(input: PreRenderValidationInput): QaReport {
     ));
   }
   issues.push(...validateAudioLicenses(input.assets, config));
-  issues.push(...auditScript(input.script, input.evidence, config).issues);
+  issues.push(...auditScript(input.script, input.evidence, config, {
+    expectedDurationSeconds: input.expectedDurationSeconds
+  }).issues);
   issues.push(...validateSubtitles(input.subtitles, input.voiceTiming, config));
 
   for (const segment of input.voiceTiming.segments) {

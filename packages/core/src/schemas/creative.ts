@@ -1,5 +1,29 @@
 import { z } from "zod";
 
+export const CharacterArcSchema = z.object({
+  id: z.string().min(1),
+  character: z.string().min(1),
+  start: z.string().min(1),
+  turningPoint: z.string().min(1),
+  end: z.string().min(1)
+}).strict();
+
+export const AudienceQuestionSchema = z.object({
+  id: z.string().min(1),
+  question: z.string().min(1),
+  whyItMatters: z.string().min(1)
+}).strict();
+
+export const CausalChainSchema = z.object({
+  id: z.string().min(1),
+  character: z.string().min(1),
+  situation: z.string().min(1),
+  belief: z.string().min(1),
+  choice: z.string().min(1),
+  consequence: z.string().min(1),
+  evidenceIds: z.array(z.string().min(1)).min(1)
+}).strict();
+
 export const EpisodePlanOptionSchema = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
@@ -8,7 +32,11 @@ export const EpisodePlanOptionSchema = z.object({
   outline: z.array(z.string().min(1)).min(2),
   estimatedSeconds: z.number().positive(),
   evidenceIds: z.array(z.string().min(1)),
-  risks: z.array(z.string().min(1))
+  risks: z.array(z.string().min(1)),
+  coreTheme: z.string().min(1).optional(),
+  characterArcs: z.array(CharacterArcSchema).optional(),
+  audienceQuestions: z.array(AudienceQuestionSchema).optional(),
+  causalChains: z.array(CausalChainSchema).optional()
 }).strict();
 
 export const EpisodePlanSchema = z.object({
@@ -86,7 +114,16 @@ export const ScriptBeatSchema = z.object({
   plannedSeconds: z.number().positive(),
   evidenceIds: z.array(z.string().min(1)),
   visualIntent: z.string().min(1),
-  spoiler: z.boolean()
+  spoiler: z.boolean(),
+  claimChecks: z.array(z.object({
+    evidenceId: z.string().min(1),
+    support: z.enum(["direct", "inference", "unsupported"]),
+    quote: z.string().min(1).optional(),
+    note: z.string().min(1).optional()
+  }).strict()).optional(),
+  answersQuestionIds: z.array(z.string().min(1)).optional(),
+  characterArcIds: z.array(z.string().min(1)).optional(),
+  causalChainIds: z.array(z.string().min(1)).optional()
 }).strict().superRefine((beat, ctx) => {
   if (beat.claimType === "factual" && beat.evidenceIds.length === 0) {
     ctx.addIssue({

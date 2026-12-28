@@ -751,6 +751,77 @@ describe("timeline assembly", () => {
     }));
   });
 
+  it("places beat-ranged background music with fades and rejects tracks shorter than the range", () => {
+    const fixture = makeValidFixture();
+    const license = {
+      licenseId: "CC-BY-4.0",
+      title: "Theme",
+      author: "Author",
+      sourceUrl: "https://example.com/theme.mp3",
+      attributionText: "Theme by Author, CC BY 4.0",
+      obtainedAt: "2026-12-20T00:00:00.000Z"
+    };
+    const placement = {
+      startBeatId: "b1",
+      endBeatId: "b1",
+      volume: 0.14,
+      fadeInSeconds: 2,
+      fadeOutSeconds: 1.5,
+      duckUnderVoice: true,
+      mood: "流亡与决断"
+    };
+    const assets: AssetManifest = {
+      ...fixture.assets,
+      assets: [
+        ...fixture.assets.assets,
+        {
+          id: "asset_audio_bgm",
+          shotId: null,
+          kind: "audio",
+          path: "assets/audio/bgm.mp3",
+          sha256: "d".repeat(64),
+          durationSeconds: 6,
+          audioPlacement: placement,
+          provenance: { aiGenerated: false, license }
+        }
+      ]
+    };
+
+    const result = buildTimeline({ ...fixture, assets });
+    expect(result.timeline.audio).toContainEqual(expect.objectContaining({
+      id: "audio_asset_audio_bgm",
+      beatId: "b1",
+      assetId: "asset_audio_bgm",
+      startSeconds: 0,
+      endSeconds: 6,
+      volume: 0.14,
+      fadeInSeconds: 2,
+      fadeOutSeconds: 1.5,
+      duckUnderVoice: true,
+      mood: "流亡与决断"
+    }));
+    expect(result.timeline.ducking).toEqual({
+      depthDb: DEFAULT_CONFIG.audio.duckUnderVoiceDb,
+      attackSeconds: DEFAULT_CONFIG.audio.duckAttackSeconds,
+      releaseSeconds: DEFAULT_CONFIG.audio.duckReleaseSeconds
+    });
+    expect(result.issues).toEqual([]);
+
+    const short = buildTimeline({
+      ...fixture,
+      assets: {
+        ...assets,
+        assets: assets.assets.map((asset) =>
+          asset.id === "asset_audio_bgm" ? { ...asset, durationSeconds: 5 } : asset
+        )
+      }
+    });
+    expect(short.issues).toContainEqual(expect.objectContaining({
+      code: "audio_placement_exceeds_duration",
+      severity: "error"
+    }));
+  });
+
   it("recomputes clip policy in validatePreRender instead of trusting stored clipStats", () => {
     const fixture = makeValidFixture();
     fixture.config = testConfig({

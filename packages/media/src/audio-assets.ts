@@ -11,6 +11,7 @@ import {
   writeJsonAtomic,
   type AssetManifest
 } from "@story-diff/core";
+import { probeMedia } from "./ffprobe";
 
 function isMissingFileError(error: unknown): boolean {
   return (
@@ -66,7 +67,17 @@ export async function downloadAudio(input: {
 }
 
 export async function addAudioAsset(projectDir: string, input: {
-  shotId: string;
+  shotId?: string | null;
+  name?: string;
+  audioPlacement?: {
+    startBeatId: string;
+    endBeatId: string;
+    volume?: number;
+    fadeInSeconds?: number;
+    fadeOutSeconds?: number;
+    duckUnderVoice?: boolean;
+    mood?: string;
+  };
   url: string;
   title: string;
   author: string;
@@ -92,14 +103,18 @@ export async function addAudioAsset(projectDir: string, input: {
     if (!isMissingFileError(error)) throw error;
   }
 
-  assertSafeFileComponent(input.shotId, "shotId");
+  const fileStem = input.name ?? input.shotId;
+  if (!fileStem) {
+    throw new Error("Audio asset requires either a shotId or a name");
+  }
+  assertSafeFileComponent(fileStem, input.name ? "name" : "shotId");
   const extension = input.extension.startsWith(".")
     ? input.extension.slice(1)
     : input.extension;
   assertSafeFileComponent(extension, "extension");
 
   const audioDir = path.resolve(root, "assets/audio");
-  const outputPath = path.resolve(audioDir, `${input.shotId}.${extension}`);
+  const outputPath = path.resolve(audioDir, `${fileStem}.${extension}`);
   const relativeToAudio = path.relative(audioDir, outputPath);
   if (
     relativeToAudio.length === 0 ||
@@ -125,8 +140,18 @@ export async function addAudioAsset(projectDir: string, input: {
     throw new Error(`Audio license ${input.licenseId} is not allowed`);
   }
   if (input.licenseId.startsWith("CC-BY") && input.attributionText.trim().length === 0) {
-    throw new Error(`CC-BY audio ${input.shotId} requires attribution`);
+    throw new Error(`CC-BY audio ${fileStem} requires attribution`);
   }
+  const audioPlacement = input.audioPlacement
+    ? {
+        ...input.audioPlacement,
+        volume: input.audioPlacement.volume ?? (
+          input.audioPlacement.duckUnderVoice
+            ? config.audio.backgroundMusicDuckedVolume
+            : config.audio.backgroundMusicVolume
+        )
+      }
+    : undefined;
 
   const license = LicenseInfoSchema.parse({
     licenseId: input.licenseId,
@@ -136,17 +161,18 @@ export async function addAudioAsset(projectDir: string, input: {
     attributionText: input.attributionText,
     obtainedAt: new Date().toISOString()
   });
-  const assetId = `asset_audio_${input.shotId}`;
+  const assetId = `asset_audio_${fileStem}`;
   const provisionalAsset = {
     id: assetId,
-    shotId: input.shotId,
+    shotId: audioPlacement ? null : input.shotId ?? null,
     kind: "audio" as const,
     path: relativePath,
     sha256: "0".repeat(64),
     provenance: {
       license,
       aiGenerated: false
-    }
+    },
+    ...(audioPlacement ? { audioPlacement } : {})
   };
   const provisional = AssetManifestSchema.parse({
     ...manifest,
@@ -170,13 +196,13 @@ export async function addAudioAsset(projectDir: string, input: {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     const warning = {
-      shotId: input.shotId,
+      shotId: fileStem,
       reason: `音频下载失败: ${message}`,
       severity: "warning" as const
     };
     const nextMissing = [
       ...manifest.missing.filter(
-        (item) => !(item.shotId === input.shotId && item.severity === "warning")
+        (item) => !(item.shotId === fileStem && item.severity === "warning")
       ),
       warning
     ];
@@ -185,11 +211,15 @@ export async function addAudioAsset(projectDir: string, input: {
       missing: nextMissing
     });
     await writeJsonAtomic(manifestPath, failed, AssetManifestSchema);
-    throw new Error(`Audio download failed for ${input.shotId}; recorded warning gap: ${message}`);
+    throw new Error(`Audio download failed for ${fileStem}; recorded warning gap: ${message}`);
   }
+  const media = await probeMedia(outputPath).catch(() => null);
   const asset = {
     ...provisionalAsset,
-    sha256: await sha256File(outputPath)
+    sha256: await sha256File(outputPath),
+    ...(media && media.durationSeconds > 0
+      ? { durationSeconds: Number(media.durationSeconds.toFixed(3)) }
+      : {})
   };
   const next = AssetManifestSchema.parse({
     ...manifest,
@@ -198,7 +228,7 @@ export async function addAudioAsset(projectDir: string, input: {
       asset
     ],
     missing: manifest.missing.filter(
-      (item) => !(item.shotId === input.shotId && item.severity === "warning")
+      (item) => !(item.shotId === fileStem && item.severity === "warning")
     )
   });
   await writeJsonAtomic(manifestPath, next, AssetManifestSchema);

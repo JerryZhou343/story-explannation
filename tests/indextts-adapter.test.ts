@@ -1,18 +1,24 @@
 import { createHash } from "node:crypto";
-import { access, mkdir, mkdtemp, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { execa } from "execa";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../packages/core/src/config";
 import {
+  EffectiveConfigSchema,
   readJsonFile,
   ScriptSchema,
+  VoiceAuditionSchema,
   VoiceTimingSchema,
   sha256File,
   writeJsonAtomic
 } from "../packages/core/src";
-import { synthesizeVoiceover } from "../packages/media/src/indextts";
+import {
+  approveVoiceAudition,
+  createVoiceAudition,
+  synthesizeVoiceover
+} from "../packages/media/src/indextts";
 import { validateStageSemantics } from "../packages/cli/src/stage-validators";
 import { initProject } from "../packages/cli/src/project-service";
 
@@ -37,7 +43,8 @@ function testConfig() {
       modelDir: "unused",
       cfgPath: "unused.yaml",
       referenceAudio: "reference.wav",
-      device: "cpu"
+      device: "cpu",
+      auditionRequired: false
     }
   };
 }
@@ -98,6 +105,34 @@ describe("IndexTTS adapter", () => {
     await expect(access(path.join(projectDir, "assets/voice/b2.wav"))).resolves.toBeUndefined();
   });
 
+  it("requires an approved audition and reuses unchanged segments incrementally", async () => {
+    const projectDir = await mkdtemp(path.join(tmpdir(), "story-diff-tts-audition-"));
+    await mkdir(path.join(projectDir, "assets"), { recursive: true });
+    const config = testConfig();
+    config.voice.auditionRequired = true;
+    const script = testScript();
+
+    await createVoiceAudition({ projectDir, script, config });
+    await expect(synthesizeVoiceover({ projectDir, script, config }))
+      .rejects.toThrow(/audition/i);
+    await approveVoiceAudition(projectDir);
+
+    const first = await synthesizeVoiceover({ projectDir, script, config });
+    expect(first.voiceFingerprint).toBeDefined();
+    const firstHash = first.segments[0]?.sha256;
+
+    const second = await synthesizeVoiceover({
+      projectDir,
+      script: testScript("第二句改过了。"),
+      config
+    });
+    expect(second.segments[0]?.sha256).toBe(firstHash);
+    const request = JSON.parse(
+      await readFile(path.join(projectDir, "assets/voice/request.json"), "utf8")
+    ) as { segments: Array<{ id: string }> };
+    expect(request.segments.map((segment) => segment.id)).toEqual(["b2"]);
+  });
+
   it("retains failed segment status instead of marking a placeholder as ok", async () => {
     const projectDir = await mkdtemp(path.join(tmpdir(), "story-diff-tts-"));
     await mkdir(path.join(projectDir, "assets"), { recursive: true });
@@ -119,6 +154,11 @@ describe("voiceover stage validation", () => {
     const projectDir = await mkdtemp(path.join(tmpdir(), "story-diff-voice-stage-"));
     await mkdir(path.join(projectDir, "creative"), { recursive: true });
     await mkdir(path.join(projectDir, "assets/voice"), { recursive: true });
+    await writeJsonAtomic(
+      path.join(projectDir, "config.effective.json"),
+      testConfig(),
+      EffectiveConfigSchema
+    );
     await writeFile(
       path.join(projectDir, "assets/voice/b1.wav"),
       VOICE_CONTENT.b1,
@@ -365,7 +405,7 @@ describe("voiceover CLI", () => {
 
     const success = await execa(
       "npm",
-      ["run", "story-diff", "--", "voiceover", projectDir],
+      ["run", "story-diff", "--", "voiceover", projectDir, "--skip-audition"],
       { cwd: process.cwd() }
     );
     expect(success.stdout).toContain("Generated 2 voice segments");
@@ -379,10 +419,68 @@ describe("voiceover CLI", () => {
     );
     const failure = await execa(
       "npm",
-      ["run", "story-diff", "--", "voiceover", projectDir],
+      ["run", "story-diff", "--", "voiceover", projectDir, "--skip-audition"],
       { cwd: process.cwd(), reject: false }
     );
     expect(failure.exitCode).not.toBe(0);
     expect(failure.stderr).toContain("b2: fake IndexTTS failure");
   }, 30_000);
+
+  it("requires a user-approved audition through the CLI before full synthesis", async () => {
+    const projectDir = await mkdtemp(path.join(tmpdir(), "story-diff-voice-audition-cli-"));
+    await initProject({
+      projectDir,
+      workTitle: "测试",
+      scope: "episode",
+      configOverrides: {
+        voice: {
+          pythonPath: "python3",
+          repoPath: fakeRepo,
+          modelVersion: "v2",
+          modelDir: "unused",
+          cfgPath: "unused.yaml",
+          referenceAudio: "reference.wav",
+          device: "cpu"
+        }
+      }
+    });
+    await writeJsonAtomic(
+      path.join(projectDir, "creative/script.json"),
+      ScriptSchema.parse(testScript()),
+      ScriptSchema
+    );
+
+    const blocked = await execa(
+      "npm",
+      ["run", "story-diff", "--", "voiceover", projectDir],
+      { cwd: process.cwd(), reject: false }
+    );
+    expect(blocked.exitCode).not.toBe(0);
+    expect(blocked.stderr).toContain("Voice audition is required");
+
+    const audition = await execa(
+      "npm",
+      ["run", "story-diff", "--", "voice-audition", projectDir],
+      { cwd: process.cwd() }
+    );
+    expect(audition.stdout).toContain("Generated voice audition");
+    const approved = await execa(
+      "npm",
+      ["run", "story-diff", "--", "voice-audition", projectDir, "--approve"],
+      { cwd: process.cwd() }
+    );
+    expect(approved.stdout).toContain("Approved voice audition with 2 samples");
+
+    const synthesized = await execa(
+      "npm",
+      ["run", "story-diff", "--", "voiceover", projectDir],
+      { cwd: process.cwd() }
+    );
+    expect(synthesized.stdout).toContain("Generated 2 voice segments");
+    const stored = await readJsonFile(
+      path.join(projectDir, "assets/voice/audition.json"),
+      VoiceAuditionSchema
+    );
+    expect(stored.status).toBe("approved");
+  }, 45_000);
 });

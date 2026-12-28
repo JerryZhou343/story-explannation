@@ -2,9 +2,9 @@ import { z } from "zod";
 
 export const StageIdSchema = z.enum([
   "init", "intake", "research", "diff_matrix", "plan", "script", "storyboard",
-  "assets", "voiceover", "subtitles", "timeline", "render", "release_qa"
+  "assets", "voiceover", "subtitles", "timeline", "cover", "render", "release_qa"
 ]);
-export const GateIdSchema = z.enum(["topic", "script", "render"]);
+export const GateIdSchema = z.enum(["topic", "script", "cover", "render"]);
 export const MediumSchema = z.enum(["anime", "manga", "novel"]);
 export const EvidenceStatusSchema = z.enum(["verified", "conflict", "not_covered", "opinion"]);
 

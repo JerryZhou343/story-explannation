@@ -5,14 +5,16 @@ import { execa } from "execa";
 import { z } from "zod";
 import {
   AssetManifestSchema,
+  DEFAULT_CONFIG,
   EffectiveConfigSchema,
+  SourceManifestSchema,
   TimelineSchema,
   VoiceTimingSchema,
   readJsonFile,
   validateTimelineAssetIntegrity,
   writeJsonAtomic
 } from "@story-diff/core";
-import type { VoiceTiming } from "@story-diff/core";
+import type { SourceManifest, VoiceTiming } from "@story-diff/core";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const TEMPLATE_ROOT = path.join(REPO_ROOT, "templates/remotion");
@@ -67,9 +69,22 @@ function uniquePublicName(base: string, extension: string, used: Set<string>): s
   return candidate;
 }
 
+function sourceDisplayName(source: SourceManifest["sources"][number]): string {
+  for (const key of ["workTitle", "title", "name"]) {
+    const value = source.metadata[key];
+    if (typeof value === "string" && value.trim().length > 0) {
+      return value.trim();
+    }
+  }
+  return path.basename(source.relativePath, path.extname(source.relativePath));
+}
+
 function sourceLabelForAsset(
-  asset: z.infer<typeof AssetManifestSchema>["assets"][number]
+  asset: z.infer<typeof AssetManifestSchema>["assets"][number],
+  mode: "off" | "friendly" | "debug",
+  sources: SourceManifest | null
 ): string {
+  if (mode === "off") return "";
   const locator = asset.provenance.locator;
   if (asset.provenance.aiGenerated) {
     const attribution = asset.provenance.attribution?.trim();
@@ -78,22 +93,45 @@ function sourceLabelForAsset(
       ? attribution
       : `AI 示意 · ${attribution}`;
   }
+  const sourceId = locator?.sourceId ?? asset.provenance.sourceId ?? "";
+  if (mode === "friendly") {
+    const source = sources?.sources.find((item) => item.id === sourceId);
+    const sourceName = source
+      ? sourceDisplayName(source)
+      : sourceId && !/^src[_-]/i.test(sourceId)
+        ? sourceId
+        : asset.kind === "original_clip"
+          ? "动画原片"
+          : asset.kind === "manga_panel"
+            ? "漫画"
+            : "素材";
+    if (locator?.type === "time") {
+      const start = Math.floor(locator.startSeconds ?? 0);
+      const minutes = Math.floor(start / 60);
+      const seconds = start % 60;
+      return `${sourceName} ${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
+    }
+    if (locator?.type === "page") {
+      return `${sourceName} p.${locator.page ?? "?"}`;
+    }
+    if (locator?.type === "chapter") {
+      return `${sourceName} · ${locator.chapter ?? "章节"}`;
+    }
+    return sourceName;
+  }
   if (locator?.type === "time") {
-    return `${locator.sourceId} ${locator.startSeconds ?? 0}–${locator.endSeconds ?? 0}s`;
+    return `${sourceId} ${locator.startSeconds ?? 0}–${locator.endSeconds ?? 0}s`;
   }
   if (locator?.type === "page") {
-    return `${locator.sourceId} p.${locator.page ?? "?"}`;
+    return `${sourceId} p.${locator.page ?? "?"}`;
   }
   if (locator?.type === "chapter") {
-    return `${locator.sourceId} · ${locator.chapter ?? "章节"}`;
+    return `${sourceId} · ${locator.chapter ?? "章节"}`;
   }
   if (locator?.type === "url" && locator.url) {
     return locator.url;
   }
-  if (asset.provenance.sourceId) {
-    return asset.provenance.sourceId;
-  }
-  return locator?.sourceId ?? "";
+  return sourceId;
 }
 
 async function readCoverTitle(root: string): Promise<string> {
@@ -169,11 +207,41 @@ async function runWithLog(input: {
 
 export async function prepareRenderProps(projectDir: string): Promise<RenderProps> {
   const root = path.resolve(projectDir);
-  const timeline = await readJsonFile(path.join(root, "render/timeline.json"), TimelineSchema);
-  const assets = await readJsonFile(
-    path.join(root, "assets/asset-manifest.json"),
-    AssetManifestSchema
-  );
+  const [timeline, assets, config, sources] = await Promise.all([
+    readJsonFile(path.join(root, "render/timeline.json"), TimelineSchema),
+    readJsonFile(
+      path.join(root, "assets/asset-manifest.json"),
+      AssetManifestSchema
+    ),
+    readJsonFile(
+      path.join(root, "config.effective.json"),
+      EffectiveConfigSchema
+    ).catch((error: unknown) => {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        (error as NodeJS.ErrnoException).code === "ENOENT"
+      ) {
+        return DEFAULT_CONFIG;
+      }
+      throw error;
+    }),
+    readJsonFile(
+      path.join(root, "sources/source-manifest.json"),
+      SourceManifestSchema
+    ).catch((error: unknown) => {
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        (error as NodeJS.ErrnoException).code === "ENOENT"
+      ) {
+        return null;
+      }
+      throw error;
+    })
+  ]);
   const voiceTiming = await readVoiceTimingIfPresent(root);
   const integrityIssues = await validateTimelineAssetIntegrity({
     projectDir: root,
@@ -209,7 +277,11 @@ export async function prepareRenderProps(projectDir: string): Promise<RenderProp
   }
 
   for (const asset of assets.assets) {
-    const label = sourceLabelForAsset(asset);
+    const label = sourceLabelForAsset(
+      asset,
+      config.render.sourceBadgeMode,
+      sources
+    );
     if (label) assetSourceLabels[asset.id] = label;
   }
 
@@ -239,6 +311,7 @@ export async function prepareRenderProps(projectDir: string): Promise<RenderProp
 export async function renderVideo(input: {
   projectDir: string;
   runner?: RenderRunner;
+  preview?: boolean;
 }): Promise<void> {
   const root = path.resolve(input.projectDir);
   const config = await readJsonFile(
@@ -247,8 +320,10 @@ export async function renderVideo(input: {
   );
   const runner: RenderRunner = input.runner ??
     ((command, args) => execa(command, args, { cwd: TEMPLATE_ROOT }));
-  const output = path.join(root, "render/final.mp4");
+  const preview = input.preview === true;
+  const output = path.join(root, preview ? "render/preview.mp4" : "render/final.mp4");
   await mkdir(path.dirname(output), { recursive: true });
+  const crf = preview ? config.render.previewCrf : config.render.crf;
   const args = [
     "remotion",
     "render",
@@ -259,14 +334,15 @@ export async function renderVideo(input: {
     `--public-dir=${path.join(root, "render/public")}`,
     `--codec=${config.render.codec}`,
     "--audio-codec=aac",
-    `--crf=${config.render.crf}`,
+    `--crf=${crf}`,
+    ...(preview ? [`--scale=${config.render.previewScale}`] : []),
     "--overwrite"
   ];
   await runWithLog({
     runner,
     command: "npx",
     args,
-    logPath: path.join(root, "render/render.log")
+    logPath: path.join(root, preview ? "render/preview.log" : "render/render.log")
   });
 }
 

@@ -6,6 +6,7 @@ import { DEFAULT_CONFIG } from "../packages/core/src/config";
 import { auditScript } from "../packages/core/src/fact-audit";
 import { writeJsonAtomic } from "../packages/core/src/io";
 import {
+  EpisodePlanSchema,
   EvidenceStoreSchema,
   ScriptSchema,
   type EvidenceStore,
@@ -33,10 +34,11 @@ const script: Script = {
     order: 0,
     text: "动画弱化了这段冲突。",
     claimType: "factual",
-    plannedSeconds: 600,
+    plannedSeconds: 180,
     evidenceIds: ["e1"],
     visualIntent: "对比",
-    spoiler: false
+    spoiler: false,
+    claimChecks: [{ evidenceId: "e1", support: "direct" }]
   }]
 };
 
@@ -71,14 +73,14 @@ describe("fact audit", () => {
     const result = auditScript({
       ...script,
       beats: [
-        { ...script.beats[0]!, plannedSeconds: 300 },
-        { ...script.beats[0]!, plannedSeconds: 300, evidenceIds: ["missing"] },
+        { ...script.beats[0]!, plannedSeconds: 60 },
+        { ...script.beats[0]!, plannedSeconds: 60, evidenceIds: ["missing"] },
         {
           ...script.beats[0]!,
           id: "b3",
           order: 2,
           claimType: "transition",
-          plannedSeconds: 300,
+          plannedSeconds: 60,
           evidenceIds: ["e1"]
         }
       ]
@@ -109,7 +111,7 @@ describe("fact audit", () => {
         {
           ...script.beats[0]!,
           claimType: "opinion",
-          plannedSeconds: 300,
+          plannedSeconds: 90,
           evidenceIds: ["e1"]
         },
         {
@@ -117,7 +119,7 @@ describe("fact audit", () => {
           id: "b2",
           order: 1,
           claimType: "transition",
-          plannedSeconds: 300,
+          plannedSeconds: 90,
           evidenceIds: ["e1"]
         }
       ]
@@ -137,6 +139,24 @@ describe("fact audit", () => {
       path.join(projectDir, "analysis/evidence.json"),
       evidence,
       EvidenceStoreSchema
+    );
+    await writeJsonAtomic(
+      path.join(projectDir, "creative/plan.json"),
+      {
+        version: 1,
+        selectedOptionId: "o1",
+        options: [1, 2, 3].map((index) => ({
+          id: `o${index}`,
+          title: `方案 ${index}`,
+          thesis: "测试",
+          angle: "测试",
+          outline: ["一", "二"],
+          estimatedSeconds: 180,
+          evidenceIds: ["e1"],
+          risks: []
+        }))
+      },
+      EpisodePlanSchema
     );
     await writeJsonAtomic(
       path.join(projectDir, "creative/script.json"),

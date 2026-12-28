@@ -107,9 +107,21 @@ export async function initProject(input: {
     createdAt: now
   });
   const config = mergeConfig(SCOPE_PRESETS[input.scope], project.configOverrides);
-  const state = createInitialState(project.projectId, now);
-
-  await writeJsonAtomic(path.join(projectDir, "project.json"), project, ProjectInputSchema);
+  const projectPath = path.join(projectDir, "project.json");
+  await writeJsonAtomic(projectPath, project, ProjectInputSchema);
+  const initialState = createInitialState(project.projectId, now);
+  const state = ProjectStateSchema.parse({
+    ...initialState,
+    stages: {
+      ...initialState.stages,
+      init: {
+        ...initialState.stages.init,
+        artifactHashes: {
+          [STAGE_ARTIFACT_PATHS.init]: await sha256File(projectPath)
+        }
+      }
+    }
+  });
   await writeJsonAtomic(
     path.join(projectDir, "config.effective.json"),
     config,
@@ -130,6 +142,27 @@ export async function readProject(projectDir: string): Promise<{
     readJsonFile(path.join(root, "config.effective.json"), EffectiveConfigSchema),
     readJsonFileWithFallback(path.join(root, "state.json"), ProjectStateSchema)
   ]);
+  try {
+    const rawState = JSON.parse(
+      await readFile(path.join(root, "state.json"), "utf8")
+    ) as {
+      stages?: Record<string, unknown>;
+      gates?: Record<string, unknown>;
+    };
+    if (
+      rawState?.stages &&
+      rawState?.gates &&
+      (!("cover" in rawState.stages) || !("cover" in rawState.gates))
+    ) {
+      await writeJsonAtomic(
+        path.join(root, "state.json"),
+        state,
+        ProjectStateSchema
+      );
+    }
+  } catch {
+    // The fallback reader has already surfaced primary state errors.
+  }
   return { project, config, state };
 }
 
@@ -163,6 +196,17 @@ export async function validateProjectStage(
   await access(absolutePath);
   if (stage === "render") {
     return { relativePath: artifactRelativePath(root, absolutePath), hash: await sha256File(absolutePath) };
+  }
+  if (stage === "cover") {
+    const issues = await validateStageSemantics(root, "cover", artifactPath);
+    const errors = issues.filter((issue) => issue.severity === "error");
+    if (errors.length > 0) {
+      throw new Error(errors.map((issue) => `${issue.code}: ${issue.message}`).join("\n"));
+    }
+    return {
+      relativePath: artifactRelativePath(root, absolutePath),
+      hash: await sha256File(absolutePath)
+    };
   }
   const schema = (STAGE_SCHEMAS as Record<string, z.ZodTypeAny | undefined>)[stage];
   const parsed = schema

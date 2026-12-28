@@ -25,9 +25,9 @@ describe("creative pipeline integration", () => {
       version: 1 as const,
       selectedOptionId: "o1",
       options: [
-        { id: "o1", title: "A", thesis: "A", angle: "A", outline: ["一", "二"], estimatedSeconds: 20, evidenceIds: ["e1"], risks: [] },
-        { id: "o2", title: "B", thesis: "B", angle: "B", outline: ["一", "二"], estimatedSeconds: 20, evidenceIds: ["e1"], risks: [] },
-        { id: "o3", title: "C", thesis: "C", angle: "C", outline: ["一", "二"], estimatedSeconds: 20, evidenceIds: ["e1"], risks: [] }
+        { id: "o1", title: "A", thesis: "A", angle: "A", outline: ["一", "二"], estimatedSeconds: 20, evidenceIds: ["e1"], risks: [], coreTheme: "改变", characterArcs: [{ id: "a1", character: "主角", start: "被动", turningPoint: "对峙", end: "主动" }], audienceQuestions: [{ id: "q1", question: "为什么改变", whyItMatters: "理解动机" }], causalChains: [{ id: "c1", character: "主角", situation: "对峙", belief: "必须行动", choice: "迎战", consequence: "改变", evidenceIds: ["e1"] }] },
+        { id: "o2", title: "B", thesis: "B", angle: "B", outline: ["一", "二"], estimatedSeconds: 20, evidenceIds: ["e1"], risks: [], coreTheme: "改变", characterArcs: [{ id: "a1", character: "主角", start: "被动", turningPoint: "对峙", end: "主动" }], audienceQuestions: [{ id: "q1", question: "为什么改变", whyItMatters: "理解动机" }], causalChains: [{ id: "c1", character: "主角", situation: "对峙", belief: "必须行动", choice: "迎战", consequence: "改变", evidenceIds: ["e1"] }] },
+        { id: "o3", title: "C", thesis: "C", angle: "C", outline: ["一", "二"], estimatedSeconds: 20, evidenceIds: ["e1"], risks: [], coreTheme: "改变", characterArcs: [{ id: "a1", character: "主角", start: "被动", turningPoint: "对峙", end: "主动" }], audienceQuestions: [{ id: "q1", question: "为什么改变", whyItMatters: "理解动机" }], causalChains: [{ id: "c1", character: "主角", situation: "对峙", belief: "必须行动", choice: "迎战", consequence: "改变", evidenceIds: ["e1"] }] }
       ]
     };
     const script = {
@@ -36,7 +36,8 @@ describe("creative pipeline integration", () => {
       thesis: "A",
       beats: [{
         id: "b1", order: 0, text: "动画新增了对峙。", claimType: "factual" as const,
-        plannedSeconds: 20, evidenceIds: ["e1"], visualIntent: "对比", spoiler: false
+        plannedSeconds: 20, evidenceIds: ["e1"], visualIntent: "对比", spoiler: false,
+        claimChecks: [{ evidenceId: "e1", support: "direct" as const }]
       }]
     };
     const storyboard = {

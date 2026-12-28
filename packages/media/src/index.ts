@@ -10,5 +10,7 @@ export * from "./materialize-assets";
 export * from "./audio-assets";
 export * from "./indextts";
 export * from "./remotion";
+export * from "./cover";
 export * from "./postrender-qa";
+export * from "./content-qa";
 export * from "./release-package";

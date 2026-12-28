@@ -19,16 +19,20 @@ export const SubtitleLayer = ({
       style={{
         justifyContent: "flex-end",
         alignItems: "center",
-        paddingBottom: 64,
+        paddingBottom: 0,
         pointerEvents: "none"
       }}
     >
       <div
         style={{
-          maxWidth: "82%",
+          width: "82%",
+          minHeight: 204,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
           padding: "18px 32px",
-          borderRadius: 18,
-          backgroundColor: "rgba(4, 8, 20, 0.8)",
+          borderRadius: "18px 18px 0 0",
+          backgroundColor: "#040814",
           border: "1px solid rgba(255,255,255,0.16)",
           boxShadow: "0 12px 36px rgba(0,0,0,0.42)",
           fontSize: 50,

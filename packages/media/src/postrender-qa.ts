@@ -12,7 +12,6 @@ import {
 } from "@story-diff/core";
 import { probeMedia } from "./ffprobe";
 
-const LOUDNESS_TARGET_LUFS = -16;
 const LOUDNESS_WARNING_TOLERANCE_LUFS = 4;
 const DURATION_TOLERANCE_SECONDS = 0.75;
 
@@ -369,6 +368,7 @@ export async function runPostRenderQa(input: {
   }
 
   const integratedLoudnessLufs = parseIntegratedLoudness(stderr);
+  const loudnessTargetLufs = input.config.audio.targetLufs;
   if (integratedLoudnessLufs === null) {
     issues.push({
       code: "loudness_unavailable",
@@ -377,13 +377,13 @@ export async function runPostRenderQa(input: {
       stage: "render"
     });
   } else if (
-    integratedLoudnessLufs < LOUDNESS_TARGET_LUFS - LOUDNESS_WARNING_TOLERANCE_LUFS ||
-    integratedLoudnessLufs > LOUDNESS_TARGET_LUFS + LOUDNESS_WARNING_TOLERANCE_LUFS
+    integratedLoudnessLufs < loudnessTargetLufs - LOUDNESS_WARNING_TOLERANCE_LUFS ||
+    integratedLoudnessLufs > loudnessTargetLufs + LOUDNESS_WARNING_TOLERANCE_LUFS
   ) {
     issues.push({
       code: "loudness_out_of_range",
       severity: "warning",
-      message: `整体响度 ${integratedLoudnessLufs.toFixed(1)} LUFS 偏离目标 ${LOUDNESS_TARGET_LUFS} LUFS`,
+      message: `整体响度 ${integratedLoudnessLufs.toFixed(1)} LUFS 偏离目标 ${loudnessTargetLufs} LUFS`,
       stage: "render"
     });
   }
@@ -425,7 +425,8 @@ export async function runPostRenderQa(input: {
       videoCodec: metadata.videoCodec ?? "unavailable",
       audioCodec: metadata.audioCodec ?? "unavailable",
       audioDurationSeconds: metadata.audioDurationSeconds ?? 0,
-      integratedLoudnessLufs: integratedLoudnessLufs ?? "unavailable"
+      integratedLoudnessLufs: integratedLoudnessLufs ?? "unavailable",
+      loudnessTargetLufs
     }
   });
 }

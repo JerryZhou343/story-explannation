@@ -26,10 +26,15 @@ import {
 } from "../packages/cli/src/project-service";
 import { buildProjectTimeline } from "../packages/cli/src/timeline-service";
 import {
+  approveVoiceAudition,
   buildReleasePackage,
+  createVoiceAudition,
+  generateCover,
   indexProjectMedia,
   materializeAssets,
   prepareRenderProps,
+  recordContentQa,
+  prepareContentQa,
   runPostRenderQa,
   scanSources,
   synthesizeVoiceover,
@@ -170,7 +175,29 @@ describe("synthetic end-to-end pipeline", () => {
           outline: ["开场", "对比"],
           estimatedSeconds: 6,
           evidenceIds: ["e1", "e2", "e3"],
-          risks: []
+          risks: [],
+          coreTheme: "不同版本如何改写同一冲突",
+          characterArcs: [{
+            id: "arc1",
+            character: "主角",
+            start: "回避冲突",
+            turningPoint: "正面交锋",
+            end: "主动改变"
+          }],
+          audienceQuestions: [{
+            id: "q1",
+            question: "动画为何增加对峙",
+            whyItMatters: "理解改编动机"
+          }],
+          causalChains: [{
+            id: "chain1",
+            character: "主角",
+            situation: "动画新增对峙",
+            belief: "必须行动",
+            choice: "迎战",
+            consequence: "改变局势",
+            evidenceIds: ["e1"]
+          }]
         }))
       },
       EpisodePlanSchema
@@ -188,7 +215,11 @@ describe("synthetic end-to-end pipeline", () => {
           plannedSeconds: 2,
           evidenceIds: ["e1"],
           visualIntent: "片段",
-          spoiler: false
+          spoiler: false,
+          claimChecks: [{ evidenceId: "e1", support: "direct" as const }],
+          answersQuestionIds: ["q1"],
+          characterArcIds: ["arc1"],
+          causalChainIds: ["chain1"]
         },
         {
           id: "b2",
@@ -198,7 +229,11 @@ describe("synthetic end-to-end pipeline", () => {
           plannedSeconds: 2,
           evidenceIds: ["e2", "e3"],
           visualIntent: "对比",
-          spoiler: false
+          spoiler: false,
+          claimChecks: [
+            { evidenceId: "e2", support: "direct" as const },
+            { evidenceId: "e3", support: "direct" as const, quote: "这是原文。" }
+          ]
         },
         {
           id: "b3",
@@ -241,7 +276,21 @@ describe("synthetic end-to-end pipeline", () => {
             order: 1,
             beatId: "b2",
             plannedSeconds: 1,
-            narration: "漫画没有对峙，",
+            narration: "漫画没有",
+            visual: {
+              type: "original_clip",
+              sourceId: anime.id,
+              startSeconds: 2,
+              endSeconds: 3,
+              evidenceIds: ["e1"]
+            }
+          },
+          {
+            id: "s3",
+            order: 2,
+            beatId: "b2",
+            plannedSeconds: 0.5,
+            narration: "对峙，",
             visual: {
               type: "manga_panel",
               sourceId: manga.id,
@@ -251,10 +300,10 @@ describe("synthetic end-to-end pipeline", () => {
             }
           },
           {
-            id: "s3",
-            order: 2,
+            id: "s4",
+            order: 3,
             beatId: "b2",
-            plannedSeconds: 1,
+            plannedSeconds: 0.5,
             narration: "小说保留原文。",
             visual: {
               type: "novel_quote",
@@ -265,8 +314,8 @@ describe("synthetic end-to-end pipeline", () => {
             }
           },
           {
-            id: "s4",
-            order: 3,
+            id: "s5",
+            order: 4,
             beatId: "b3",
             plannedSeconds: 2,
             narration: "总结差异。",
@@ -288,6 +337,12 @@ describe("synthetic end-to-end pipeline", () => {
     await materializeAssets(projectDir);
     await completeProjectStage(projectDir, "assets");
     const project = await readProject(projectDir);
+    await createVoiceAudition({
+      projectDir,
+      script,
+      config: project.config
+    });
+    await approveVoiceAudition(projectDir);
     await synthesizeVoiceover({ projectDir, script, config: project.config });
     await completeProjectStage(projectDir, "voiceover");
     await writeSubtitleFiles(projectDir);
@@ -297,6 +352,23 @@ describe("synthetic end-to-end pipeline", () => {
     await completeProjectStage(projectDir, "timeline");
     await approveProjectGate(projectDir, "render");
 
+    const coverInput = path.join(projectDir, "sources/cover-input.png");
+    await execa("ffmpeg", [
+      "-y",
+      "-hide_banner",
+      "-loglevel", "error",
+      "-ss", "0.5",
+      "-i", path.join(projectDir, "sources/anime/ep01.mp4"),
+      "-frames:v", "1",
+      coverInput
+    ]);
+    await generateCover({
+      projectDir,
+      inputPath: coverInput
+    });
+    await completeProjectStage(projectDir, "cover");
+    await approveProjectGate(projectDir, "cover");
+
     await execa("ffmpeg", [
       "-y",
       "-f", "lavfi", "-i", "color=c=blue:s=1920x1080:r=30",
@@ -305,12 +377,6 @@ describe("synthetic end-to-end pipeline", () => {
       "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
       "-c:a", "aac",
       path.join(projectDir, "render/final.mp4")
-    ]);
-    await execa("ffmpeg", [
-      "-y",
-      "-f", "lavfi", "-i", "color=c=blue:s=1920x1080",
-      "-frames:v", "1",
-      path.join(projectDir, "render/cover.png")
     ]);
     await completeProjectStage(projectDir, "render");
     await writeJsonAtomic(
@@ -348,6 +414,21 @@ describe("synthetic end-to-end pipeline", () => {
       QaReportSchema
     );
     expect(report.passed).toBe(true);
+    await prepareContentQa(projectDir);
+    const reviewPath = path.join(projectDir, "reports/content-qa-review.json");
+    await writeFile(
+      reviewPath,
+      JSON.stringify({
+        version: 1,
+        model: project.config.models.vision,
+        contextWindow: project.config.models.visionContextWindow,
+        passed: true,
+        summary: "成片与封面内容检查通过",
+        findings: []
+      }),
+      "utf8"
+    );
+    await recordContentQa(projectDir, reviewPath);
     await buildReleasePackage(projectDir);
     await completeProjectStage(projectDir, "release_qa");
     for (const file of [

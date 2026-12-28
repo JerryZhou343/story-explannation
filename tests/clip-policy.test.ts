@@ -55,7 +55,14 @@ describe("clip policy", () => {
     const stats = evaluateClipPolicy([
       { id: "s1", order: 0, startSeconds: 0, endSeconds: 9, kind: "original_clip" },
       { id: "s2", order: 1, startSeconds: 9, endSeconds: 18, kind: "original_clip" }
-    ], 20, DEFAULT_CONFIG);
+    ], 20, {
+      ...DEFAULT_CONFIG,
+      clips: {
+        ...DEFAULT_CONFIG.clips,
+        maxSeconds: 8,
+        allowAdjacentOriginalClips: false
+      }
+    });
     expect(stats.violations.map((issue) => issue.code)).toEqual(
       expect.arrayContaining([
         "clip_duration_out_of_range",
@@ -85,5 +92,26 @@ describe("clip policy", () => {
       clips: { ...DEFAULT_CONFIG.clips, allowAdjacentOriginalClips: true }
     });
     expect(stats.violations).toEqual([]);
+  });
+
+  it("enforces visual pacing when anime footage is available", () => {
+    const stats = evaluateClipPolicy([
+      { id: "s1", order: 0, startSeconds: 0, endSeconds: 5, kind: "other" },
+      { id: "s2", order: 1, startSeconds: 5, endSeconds: 26, kind: "other" },
+      { id: "s3", order: 2, startSeconds: 26, endSeconds: 32, kind: "other" },
+      { id: "s4", order: 3, startSeconds: 32, endSeconds: 38, kind: "other" },
+      {
+        id: "s5", order: 4, startSeconds: 38, endSeconds: 43, kind: "original_clip",
+        clipDurationSeconds: 5
+      }
+    ], 43, DEFAULT_CONFIG, { hasAnimeSource: true });
+    expect(stats.violations.map((issue) => issue.code)).toEqual(
+      expect.arrayContaining([
+        "original_clip_ratio_too_low",
+        "non_original_ratio_exceeded",
+        "non_original_shot_too_long",
+        "too_many_consecutive_non_original_shots"
+      ])
+    );
   });
 });

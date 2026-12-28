@@ -202,6 +202,91 @@ describe("audio licensing", () => {
     ).toEqual(manifest);
   });
 
+  it("registers a named background music asset with beat placement", async () => {
+    const projectDir = await createProject("story-diff-add-bgm-");
+    const fetchImpl = async () =>
+      new Response(new Uint8Array([4, 5, 6]), { status: 200 });
+
+    const manifest = await addAudioAsset(projectDir, {
+      shotId: null,
+      name: "bgm_exile",
+      audioPlacement: {
+        startBeatId: "b01",
+        endBeatId: "b14",
+        volume: 0.14,
+        fadeInSeconds: 2,
+        fadeOutSeconds: 2,
+        duckUnderVoice: true,
+        mood: "沉重、悬念"
+      },
+      url: "https://example.com/theme.mp3",
+      title: "Theme",
+      author: "Author",
+      licenseId: "CC-BY-4.0",
+      attributionText: "Theme by Author, CC BY 4.0",
+      extension: "mp3",
+      fetchImpl
+    });
+
+    expect(manifest.assets).toHaveLength(1);
+    expect(manifest.assets[0]).toMatchObject({
+      id: "asset_audio_bgm_exile",
+      shotId: null,
+      path: "assets/audio/bgm_exile.mp3",
+      audioPlacement: {
+        startBeatId: "b01",
+        endBeatId: "b14",
+        volume: 0.14,
+        fadeInSeconds: 2,
+        fadeOutSeconds: 2,
+        duckUnderVoice: true,
+        mood: "沉重、悬念"
+      }
+    });
+  });
+
+  it("defaults background music volume according to ducking mode", async () => {
+    const projectDir = await createProject("story-diff-default-bgm-volume-");
+    const fetchImpl = async () =>
+      new Response(new Uint8Array([4, 5, 6]), { status: 200 });
+    const common = {
+      url: "https://example.com/theme.mp3",
+      title: "Theme",
+      author: "Author",
+      licenseId: "CC-BY-4.0",
+      attributionText: "Theme by Author, CC BY 4.0",
+      extension: "mp3",
+      fetchImpl
+    };
+
+    await addAudioAsset(projectDir, {
+      ...common,
+      name: "bgm_plain",
+      audioPlacement: {
+        startBeatId: "b01",
+        endBeatId: "b14"
+      }
+    });
+    await addAudioAsset(projectDir, {
+      ...common,
+      name: "bgm_ducked",
+      audioPlacement: {
+        startBeatId: "b01",
+        endBeatId: "b14",
+        duckUnderVoice: true
+      }
+    });
+
+    const manifest = await readJsonFile(
+      path.join(projectDir, "assets/asset-manifest.json"),
+      AssetManifestSchema
+    );
+    expect(manifest.assets.find((item) => item.id === "asset_audio_bgm_plain")
+      ?.audioPlacement?.volume).toBe(0.32);
+    expect(manifest.assets.find((item) => item.id === "asset_audio_bgm_ducked")
+      ?.audioPlacement?.volume).toBe(0.52);
+  });
+
   it("propagates corrupt manifests instead of silently resetting them", async () => {
     const projectDir = await createProject("story-diff-corrupt-manifest-");
     const manifestPath = path.join(projectDir, "assets/asset-manifest.json");

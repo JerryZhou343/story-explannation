@@ -24,7 +24,13 @@ function runCli(args: string[]) {
 describe("script checkpoint workflow", () => {
   it("completes the script stage before approving the script gate", async () => {
     const projectDir = await mkdtemp(path.join(tmpdir(), "story-diff-script-workflow-"));
-    await initProject({ projectDir, workTitle: "测试", scope: "episode", scopeLabel: "第 1 集" });
+    await initProject({
+      projectDir,
+      workTitle: "测试",
+      scope: "episode",
+      scopeLabel: "第 1 集",
+      configOverrides: { narrative: { requireCausalChains: false } }
+    });
 
     await writeJsonAtomic(
       path.join(projectDir, "sources/source-manifest.json"),
@@ -79,9 +85,9 @@ describe("script checkpoint workflow", () => {
         version: 1,
         selectedOptionId: "o1",
         options: [
-          { id: "o1", title: "A", thesis: "A", angle: "A", outline: ["一", "二"], estimatedSeconds: 600, evidenceIds: [], risks: [] },
-          { id: "o2", title: "B", thesis: "B", angle: "B", outline: ["一", "二"], estimatedSeconds: 600, evidenceIds: [], risks: [] },
-          { id: "o3", title: "C", thesis: "C", angle: "C", outline: ["一", "二"], estimatedSeconds: 600, evidenceIds: [], risks: [] }
+          { id: "o1", title: "A", thesis: "A", angle: "A", outline: ["一", "二"], estimatedSeconds: 180, evidenceIds: [], risks: [], coreTheme: "主题", characterArcs: [{ id: "a1", character: "主角", start: "起点", turningPoint: "转折", end: "终点" }], audienceQuestions: [{ id: "q1", question: "为何", whyItMatters: "动机" }] },
+          { id: "o2", title: "B", thesis: "B", angle: "B", outline: ["一", "二"], estimatedSeconds: 180, evidenceIds: [], risks: [], coreTheme: "主题", characterArcs: [{ id: "a1", character: "主角", start: "起点", turningPoint: "转折", end: "终点" }], audienceQuestions: [{ id: "q1", question: "为何", whyItMatters: "动机" }] },
+          { id: "o3", title: "C", thesis: "C", angle: "C", outline: ["一", "二"], estimatedSeconds: 180, evidenceIds: [], risks: [], coreTheme: "主题", characterArcs: [{ id: "a1", character: "主角", start: "起点", turningPoint: "转折", end: "终点" }], audienceQuestions: [{ id: "q1", question: "为何", whyItMatters: "动机" }] }
         ]
       },
       EpisodePlanSchema
@@ -100,10 +106,12 @@ describe("script checkpoint workflow", () => {
           order: 0,
           text: "开场。",
           claimType: "transition",
-          plannedSeconds: 600,
+          plannedSeconds: 180,
           evidenceIds: [],
           visualIntent: "开场",
-          spoiler: false
+          spoiler: false,
+          answersQuestionIds: ["q1"],
+          characterArcIds: ["a1"]
         }]
       },
       ScriptSchema

@@ -34,9 +34,31 @@ const basePlan: EpisodePlan = {
       thesis: "A",
       angle: "A",
       outline: ["一", "二"],
-      estimatedSeconds: 600,
+      estimatedSeconds: 180,
       evidenceIds: ["e1"],
-      risks: []
+      risks: [],
+      coreTheme: "主角从被动到主动",
+      characterArcs: [{
+        id: "arc1",
+        character: "主角",
+        start: "被动",
+        turningPoint: "对峙",
+        end: "主动"
+      }],
+      audienceQuestions: [{
+        id: "q1",
+        question: "主角为何改变",
+        whyItMatters: "理解选择"
+      }],
+      causalChains: [{
+        id: "chain1",
+        character: "主角",
+        situation: "对峙",
+        belief: "必须行动",
+        choice: "迎战",
+        consequence: "成长",
+        evidenceIds: ["e1"]
+      }]
     },
     {
       id: "o2",
@@ -44,9 +66,31 @@ const basePlan: EpisodePlan = {
       thesis: "B",
       angle: "B",
       outline: ["一", "二"],
-      estimatedSeconds: 600,
+      estimatedSeconds: 180,
       evidenceIds: ["e1"],
-      risks: []
+      risks: [],
+      coreTheme: "主角从被动到主动",
+      characterArcs: [{
+        id: "arc1",
+        character: "主角",
+        start: "被动",
+        turningPoint: "对峙",
+        end: "主动"
+      }],
+      audienceQuestions: [{
+        id: "q1",
+        question: "主角为何改变",
+        whyItMatters: "理解选择"
+      }],
+      causalChains: [{
+        id: "chain1",
+        character: "主角",
+        situation: "对峙",
+        belief: "必须行动",
+        choice: "迎战",
+        consequence: "成长",
+        evidenceIds: ["e1"]
+      }]
     },
     {
       id: "o3",
@@ -54,9 +98,31 @@ const basePlan: EpisodePlan = {
       thesis: "C",
       angle: "C",
       outline: ["一", "二"],
-      estimatedSeconds: 600,
+      estimatedSeconds: 180,
       evidenceIds: ["e1"],
-      risks: []
+      risks: [],
+      coreTheme: "主角从被动到主动",
+      characterArcs: [{
+        id: "arc1",
+        character: "主角",
+        start: "被动",
+        turningPoint: "对峙",
+        end: "主动"
+      }],
+      audienceQuestions: [{
+        id: "q1",
+        question: "主角为何改变",
+        whyItMatters: "理解选择"
+      }],
+      causalChains: [{
+        id: "chain1",
+        character: "主角",
+        situation: "对峙",
+        belief: "必须行动",
+        choice: "迎战",
+        consequence: "成长",
+        evidenceIds: ["e1"]
+      }]
     }
   ]
 };

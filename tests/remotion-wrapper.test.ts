@@ -4,7 +4,12 @@ import path from "node:path";
 import { execa } from "execa";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../packages/core/src/config";
-import { sha256File } from "@story-diff/core";
+import {
+  sha256File,
+  writeJsonAtomic,
+  EffectiveConfigSchema,
+  SourceManifestSchema
+} from "@story-diff/core";
 import {
   prepareRenderProps,
   renderCover,
@@ -13,6 +18,7 @@ import {
 import { initProject } from "../packages/cli/src/project-service";
 import { selectCoverBackground } from "../templates/remotion/src/Cover";
 import {
+  getAudioTrackVolume,
   getSequenceFrameBounds,
   type RenderProps
 } from "../templates/remotion/src/StoryDiffVideo";
@@ -49,6 +55,48 @@ describe("Remotion wrapper", () => {
     expect(
       getSequenceFrameBounds(0, durationSeconds, fps, compositionEndFrame)
     ).toEqual({ from: 0, durationInFrames: 61 });
+  });
+
+  it("applies background music volume with frame-based fades", () => {
+    const base = {
+      durationInFrames: 180,
+      fps: 30,
+      volume: 0.14,
+      fadeInSeconds: 2,
+      fadeOutSeconds: 1
+    };
+
+    expect(getAudioTrackVolume({ ...base, frame: 0 })).toBe(0);
+    expect(getAudioTrackVolume({ ...base, frame: 30 })).toBeCloseTo(0.07);
+    expect(getAudioTrackVolume({ ...base, frame: 90 })).toBeCloseTo(0.14);
+    expect(getAudioTrackVolume({ ...base, frame: 179 })).toBe(0);
+  });
+
+  it("ducks background music under narration using the configured attack and release", () => {
+    const base = {
+      durationInFrames: 300,
+      fps: 30,
+      volume: 0.2,
+      duckUnderVoice: true,
+      duckDepthDb: DEFAULT_CONFIG.audio.duckUnderVoiceDb,
+      duckAttackSeconds: 0.5,
+      duckReleaseSeconds: 0.5,
+      voiceIntervals: [{ startSeconds: 3, endSeconds: 6 }]
+    };
+    const fullyDucked = 0.2 * 10 ** (-DEFAULT_CONFIG.audio.duckUnderVoiceDb / 20);
+
+    expect(getAudioTrackVolume({ ...base, frame: 0 })).toBeCloseTo(0.2);
+    expect(getAudioTrackVolume({ ...base, frame: 90 })).toBeCloseTo(fullyDucked);
+    expect(getAudioTrackVolume({ ...base, frame: 180 })).toBeCloseTo(fullyDucked);
+    const releasing = getAudioTrackVolume({ ...base, frame: 187 });
+    expect(releasing).toBeGreaterThan(fullyDucked);
+    expect(releasing).toBeLessThan(0.2);
+    expect(getAudioTrackVolume({ ...base, frame: 195 })).toBeCloseTo(0.2);
+    expect(getAudioTrackVolume({
+      ...base,
+      duckUnderVoice: false,
+      frame: 90
+    })).toBeCloseTo(0.2);
   });
 
   it("selects only image cover backgrounds and carries their provenance label", () => {
@@ -146,6 +194,136 @@ describe("Remotion wrapper", () => {
     ) as { assetPublicPaths: Record<string, string>; audioPublicPaths: Record<string, string> };
     expect(writtenProps.assetPublicPaths.asset_s1).toBe("asset_s1.mp4");
     expect(writtenProps.audioPublicPaths).toEqual({});
+  });
+
+  it("applies friendly, debug, and off source badge modes", async () => {
+    const projectDir = await mkdtemp(path.join(tmpdir(), "story-diff-remotion-"));
+    for (const directory of ["assets/clips", "assets/images", "render"]) {
+      await mkdir(path.join(projectDir, directory), { recursive: true });
+    }
+    const clipPath = path.join(projectDir, "assets/clips/s1.mp4");
+    const mangaPath = path.join(projectDir, "assets/images/s2.png");
+    await writeFile(clipPath, "clip");
+    await writeFile(mangaPath, "manga");
+    const [clipHash, mangaHash] = await Promise.all([
+      sha256File(clipPath),
+      sha256File(mangaPath)
+    ]);
+    await writeJsonAtomic(
+      path.join(projectDir, "sources/source-manifest.json"),
+      {
+        version: 1,
+        generatedAt: "2026-12-20T00:00:00.000Z",
+        sources: [
+          {
+            id: "src_anime",
+            kind: "anime_video",
+            relativePath: "sources/anime/ep01.mp4",
+            sizeBytes: 12,
+            sha256: "a".repeat(64),
+            metadata: { workTitle: "原作动画" }
+          },
+          {
+            id: "src_manga",
+            kind: "manga",
+            relativePath: "sources/manga/page1.png",
+            sizeBytes: 12,
+            sha256: "b".repeat(64),
+            metadata: { workTitle: "原作漫画" }
+          }
+        ],
+        gaps: []
+      },
+      SourceManifestSchema
+    );
+    await writeFile(
+      path.join(projectDir, "assets/asset-manifest.json"),
+      JSON.stringify({
+        version: 1,
+        missing: [],
+        assets: [
+          {
+            id: "asset_s1",
+            shotId: "s1",
+            kind: "original_clip",
+            path: "assets/clips/s1.mp4",
+            sha256: clipHash,
+            provenance: {
+              sourceId: "src_anime",
+              locator: {
+                sourceId: "src_anime",
+                type: "time",
+                startSeconds: 5,
+                endSeconds: 8
+              },
+              aiGenerated: false
+            }
+          },
+          {
+            id: "asset_s2",
+            shotId: "s2",
+            kind: "manga_panel",
+            path: "assets/images/s2.png",
+            sha256: mangaHash,
+            provenance: {
+              sourceId: "src_manga",
+              locator: {
+                sourceId: "src_manga",
+                type: "page",
+                page: 7
+              },
+              aiGenerated: false
+            }
+          }
+        ]
+      })
+    );
+    await writeFile(
+      path.join(projectDir, "render/timeline.json"),
+      JSON.stringify({
+        version: 1,
+        width: 1920,
+        height: 1080,
+        fps: 30,
+        durationSeconds: 2,
+        shots: [],
+        audio: [],
+        subtitles: [],
+        clipStats: {
+          originalClipSeconds: 0,
+          totalDurationSeconds: 2,
+          totalRatio: 0,
+          violations: []
+        }
+      })
+    );
+    const writeMode = async (sourceBadgeMode: "friendly" | "debug" | "off") => {
+      const config = structuredClone(DEFAULT_CONFIG);
+      config.render.sourceBadgeMode = sourceBadgeMode;
+      await writeJsonAtomic(
+        path.join(projectDir, "config.effective.json"),
+        config,
+        EffectiveConfigSchema
+      );
+    };
+
+    await writeMode("friendly");
+    const friendly = await prepareRenderProps(projectDir);
+    expect(friendly.assetSourceLabels).toEqual({
+      asset_s1: "原作动画 00:05",
+      asset_s2: "原作漫画 p.7"
+    });
+
+    await writeMode("debug");
+    const debug = await prepareRenderProps(projectDir);
+    expect(debug.assetSourceLabels).toEqual({
+      asset_s1: "src_anime 5–8s",
+      asset_s2: "src_manga p.7"
+    });
+
+    await writeMode("off");
+    const off = await prepareRenderProps(projectDir);
+    expect(off.assetSourceLabels).toEqual({});
   });
 
   it("copies timeline audio tracks and derives labels plus cover title", async () => {
@@ -453,6 +631,33 @@ describe("Remotion wrapper", () => {
     ]));
     expect(await readFile(path.join(projectDir, "render/render.log"), "utf8"))
       .toContain("rendered");
+  });
+
+  it("renders a scaled preview without using the final output path", async () => {
+    const projectDir = await mkdtemp(path.join(tmpdir(), "story-diff-remotion-"));
+    await mkdir(path.join(projectDir, "render"), { recursive: true });
+    await writeProjectConfig(projectDir);
+    await writeFile(path.join(projectDir, "render/props.json"), "{}");
+    const calls: Array<[string, string[]]> = [];
+
+    await renderVideo({
+      projectDir,
+      preview: true,
+      runner: async (command, args) => {
+        calls.push([command, args]);
+        await writeFile(path.join(projectDir, "render/preview.mp4"), "preview");
+        return { stdout: "preview rendered", stderr: "" };
+      }
+    });
+
+    expect(calls[0]?.[1]).toEqual(expect.arrayContaining([
+      path.join(projectDir, "render/preview.mp4"),
+      "--scale=0.5",
+      "--crf=28"
+    ]));
+    expect(calls[0]?.[1]).not.toContain(path.join(projectDir, "render/final.mp4"));
+    expect(await readFile(path.join(projectDir, "render/preview.log"), "utf8"))
+      .toContain("preview rendered");
   });
 
   it("renders the cover still using the shared props file", async () => {

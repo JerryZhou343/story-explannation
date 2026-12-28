@@ -3,9 +3,11 @@ import path from "node:path";
 import {
   AssetManifestSchema,
   EffectiveConfigSchema,
+  EpisodePlanSchema,
   EvidenceStoreSchema,
   QaReportSchema,
   ScriptSchema,
+  SourceManifestSchema,
   StoryboardSchema,
   SubtitleFileSchema,
   TimelineSchema,
@@ -35,15 +37,24 @@ export function mergeQaIssues(...groups: QaIssue[][]): QaIssue[] {
 
 async function loadTimelineInputs(projectDir: string): Promise<TimelineBuildInput> {
   const root = path.resolve(projectDir);
-  const [config, script, storyboard, voiceTiming, subtitles, assets, evidence] = await Promise.all([
+  const [config, script, storyboard, voiceTiming, subtitles, assets, evidence, sourceManifest, plan] = await Promise.all([
     readJsonFile(path.join(root, "config.effective.json"), EffectiveConfigSchema),
     readJsonFile(path.join(root, "creative/script.json"), ScriptSchema),
     readJsonFile(path.join(root, "creative/storyboard.json"), StoryboardSchema),
     readJsonFile(path.join(root, "assets/voice-timing.json"), VoiceTimingSchema),
     readJsonFile(path.join(root, "assets/subtitles.json"), SubtitleFileSchema),
     readJsonFile(path.join(root, "assets/asset-manifest.json"), AssetManifestSchema),
-    readJsonFile(path.join(root, "analysis/evidence.json"), EvidenceStoreSchema)
+    readJsonFile(path.join(root, "analysis/evidence.json"), EvidenceStoreSchema),
+    readJsonFile(
+      path.join(root, "sources/source-manifest.json"),
+      SourceManifestSchema
+    ).catch(() => null),
+    readJsonFile(path.join(root, "creative/plan.json"), EpisodePlanSchema)
+      .catch(() => null)
   ]);
+  const selectedOption = plan?.options.find(
+    (option) => option.id === plan.selectedOptionId
+  );
   return {
     config,
     script,
@@ -51,7 +62,11 @@ async function loadTimelineInputs(projectDir: string): Promise<TimelineBuildInpu
     voiceTiming,
     subtitles,
     assets,
-    evidence
+    evidence,
+    expectedDurationSeconds: selectedOption?.estimatedSeconds,
+    hasAnimeSource: sourceManifest?.sources.some(
+      (source) => source.kind === "anime_video"
+    ) ?? false
   };
 }
 
@@ -68,7 +83,9 @@ export async function evaluateProjectTimeline(
     assets: input.assets,
     voiceTiming: input.voiceTiming,
     subtitles: input.subtitles,
-    config: input.config
+    config: input.config,
+    expectedDurationSeconds: input.expectedDurationSeconds,
+    hasAnimeSource: input.hasAnimeSource
   });
   const integrityIssues = await validateTimelineAssetIntegrity({
     projectDir,

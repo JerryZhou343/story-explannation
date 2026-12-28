@@ -3,11 +3,17 @@ import path from "node:path";
 import { zodToJsonSchema } from "zod-to-json-schema";
 import {
   AssetManifestSchema,
+  ContentQaPacketSchema,
+  ContentQaReportSchema,
+  ContentQaReviewSchema,
+  CoverMetaSchema,
+  CoverSpecSchema,
   DiffMatrixSchema,
   EpisodePlanSchema,
   MangaIndexSchema,
   NovelIndexSchema,
   QaReportSchema,
+  ReleaseMetadataSchema,
   ResearchNotesSchema,
   ScriptSchema,
   SourceManifestSchema,
@@ -15,6 +21,7 @@ import {
   SubtitleFileSchema,
   TimelineSchema,
   TranscriptIndexSchema,
+  VoiceAuditionSchema,
   VoiceTimingSchema
 } from "./schemas/index";
 
@@ -26,13 +33,20 @@ const EXPORTS = {
   "script.schema.json": ScriptSchema,
   "storyboard.schema.json": StoryboardSchema,
   "asset-manifest.schema.json": AssetManifestSchema,
+  "voice-audition.schema.json": VoiceAuditionSchema,
   "voice-timing.schema.json": VoiceTimingSchema,
   "subtitles.schema.json": SubtitleFileSchema,
   "timeline.schema.json": TimelineSchema,
+  "cover-spec.schema.json": CoverSpecSchema,
+  "cover-meta.schema.json": CoverMetaSchema,
+  "content-qa-packet.schema.json": ContentQaPacketSchema,
+  "content-qa-review.schema.json": ContentQaReviewSchema,
+  "content-qa-report.schema.json": ContentQaReportSchema,
   "transcript-index.schema.json": TranscriptIndexSchema,
   "manga-index.schema.json": MangaIndexSchema,
   "novel-index.schema.json": NovelIndexSchema,
-  "qa-report.schema.json": QaReportSchema
+  "qa-report.schema.json": QaReportSchema,
+  "release-metadata.schema.json": ReleaseMetadataSchema
 } as const;
 
 export async function exportSchemas(outputDir: string): Promise<string[]> {

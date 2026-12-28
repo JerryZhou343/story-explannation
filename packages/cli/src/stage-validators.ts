@@ -15,6 +15,7 @@ import {
   StoryboardSchema,
   SubtitleFileSchema,
   TimelineSchema,
+  VoiceAuditionSchema,
   VoiceTimingSchema,
   auditScript,
   readJsonFile,
@@ -28,10 +29,14 @@ import {
   validateAudioLicenses,
   type QaIssue,
   type QaReport,
-  type StageId
+  type StageId,
+  type VoiceAudition
 } from "@story-diff/core";
 import {
   ReleaseTagsSchema,
+  computeVoiceFingerprint,
+  validateContentQaReport,
+  validateCoverArtifact,
   validateQaSummaryBindings
 } from "@story-diff/media";
 import { evaluateProjectTimeline } from "./timeline-service";
@@ -47,10 +52,16 @@ const VISUAL_ASSET_KINDS = new Set([
 const REQUIRED_RELEASE_FILES = [
   "release/video/final.mp4",
   "release/cover/cover.png",
+  "release/cover/cover.meta.json",
   "release/metadata/titles.md",
   "release/metadata/description.md",
   "release/metadata/chapters.md",
   "release/metadata/tags.json",
+  "release/metadata/bilibili/title.txt",
+  "release/metadata/bilibili/description.md",
+  "release/metadata/bilibili/tags.txt",
+  "release/metadata/bilibili/chapters.md",
+  "release/metadata/bilibili/upload-checklist.md",
   "release/sources/sources.md",
   "release/sources/license-report.json",
   "release/qa/qa-report.json",
@@ -115,7 +126,11 @@ export async function validateStageSemantics(
       path.join(projectDir, "config.effective.json"),
       EffectiveConfigSchema
     );
-    return validateEpisodePlan(plan, evidence, config);
+    const sourceManifest = await readJsonFile(
+      path.join(projectDir, "sources/source-manifest.json"),
+      SourceManifestSchema
+    ).catch(() => null);
+    return validateEpisodePlan(plan, evidence, config, sourceManifest);
   }
 
   if (stage === "script") {
@@ -128,7 +143,17 @@ export async function validateStageSemantics(
       path.join(projectDir, "config.effective.json"),
       EffectiveConfigSchema
     );
-    return auditScript(script, evidence, config).issues;
+    const plan = await readJsonFile(
+      path.join(projectDir, "creative/plan.json"),
+      EpisodePlanSchema
+    );
+    const selectedOption = plan.options.find(
+      (option) => option.id === plan.selectedOptionId
+    );
+    return auditScript(script, evidence, config, {
+      expectedDurationSeconds: selectedOption?.estimatedSeconds,
+      plan
+    }).issues;
   }
 
   if (stage === "storyboard") {
@@ -229,7 +254,54 @@ export async function validateStageSemantics(
       ScriptSchema
     );
     const beatById = new Map(script.beats.map((beat) => [beat.id, beat]));
+    const config = await readJsonFile(
+      path.join(root, "config.effective.json"),
+      EffectiveConfigSchema
+    );
     const issues: QaIssue[] = [];
+    if (config.voice.auditionRequired) {
+      const fingerprint = await computeVoiceFingerprint(root, config);
+      let audition: VoiceAudition | null = null;
+      try {
+        audition = await readJsonFile(
+          path.join(root, "assets/voice/audition.json"),
+          VoiceAuditionSchema
+        );
+      } catch {
+        issues.push({
+          code: "voice_audition_missing",
+          severity: "error",
+          message: "缺少配音试听 assets/voice/audition.json",
+          stage: "voiceover"
+        });
+      }
+      if (audition) {
+        if (audition.status !== "approved") {
+          issues.push({
+            code: "voice_audition_not_approved",
+            severity: "error",
+            message: `配音试听状态为 ${audition.status}，必须由用户确认后批准`,
+            stage: "voiceover"
+          });
+        }
+        if (audition.voiceFingerprint !== fingerprint) {
+          issues.push({
+            code: "voice_audition_stale",
+            severity: "error",
+            message: "配音配置或参考音频已变化，试听结果需要重新生成并确认",
+            stage: "voiceover"
+          });
+        }
+      }
+      if (timing.voiceFingerprint !== fingerprint) {
+        issues.push({
+          code: "voice_fingerprint_mismatch",
+          severity: "error",
+          message: "配音时间轴缺少当前音色的 voiceFingerprint",
+          stage: "voiceover"
+        });
+      }
+    }
     const expectedBeatIds = [...script.beats]
       .sort((left, right) => left.order - right.order)
       .map((beat) => beat.id);
@@ -287,6 +359,14 @@ export async function validateStageSemantics(
           stage: "voiceover"
         });
       } else {
+        if (config.voice.auditionRequired && !segment.inputHash) {
+          issues.push({
+            code: "voice_input_hash_missing",
+            severity: "error",
+            message: `配音分段 ${segment.beatId} 缺少 inputHash，无法支持增量复用`,
+            stage: "voiceover"
+          });
+        }
         if (!segment.sha256) {
           issues.push({
             code: "voice_hash_missing",
@@ -396,6 +476,13 @@ export async function validateStageSemantics(
     return issues;
   }
 
+  if (stage === "cover") {
+    const artifactPath = typeof artifact === "string"
+      ? artifact
+      : "render/cover.png";
+    return validateCoverArtifact(projectDir, artifactPath);
+  }
+
   if (stage === "subtitles") {
     const subtitles = SubtitleFileSchema.parse(artifact);
     const timing = await readJsonFile(
@@ -463,6 +550,9 @@ export async function validateStageSemantics(
       path.join(root, "config.effective.json"),
       EffectiveConfigSchema
     );
+    if (config.qa.requireContentReview) {
+      issues.push(...await validateContentQaReport(root, config));
+    }
     const requiredFiles = [
       ...REQUIRED_RELEASE_FILES,
       ...config.subtitles.formats.map((format) => `release/subtitles/final.${format}`)

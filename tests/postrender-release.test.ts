@@ -6,6 +6,8 @@ import { unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import {
   AssetManifestSchema,
+  ContentQaReportSchema,
+  CoverMetaSchema,
   EffectiveConfigSchema,
   EvidenceStoreSchema,
   LicenseReportSchema,
@@ -173,6 +175,29 @@ async function createReleaseFixture(options: {
   await writeFile(videoPath, "fake-video", "utf8");
   await writeFile(coverPath, "fake-cover", "utf8");
   await writeFile(propsPath, "{}", "utf8");
+  await writeJsonAtomic(
+    path.join(dir, "render/cover.meta.json"),
+    {
+      version: 1,
+      provider: "import",
+      workflow: "import",
+      model: "import",
+      prompt: "测试封面",
+      negativePrompt: null,
+      seed: null,
+      steps: null,
+      cfg: null,
+      samplerName: null,
+      scheduler: null,
+      jobId: null,
+      width: 1920,
+      height: 1080,
+      sha256: await sha256File(coverPath),
+      generatedAt: "2026-12-20T00:00:00.000Z",
+      sourceImage: null
+    },
+    CoverMetaSchema
+  );
   const [
     videoSha256,
     coverSha256,
@@ -213,6 +238,27 @@ async function createReleaseFixture(options: {
   await writeFile(path.join(dir, "state.json"), "{\"version\":1}\n", "utf8");
   await writeFile(path.join(dir, "release/subtitles/final.srt"), "1\n00:00:00,000 --> 00:00:02,000\n测试\n", "utf8");
   await writeFile(path.join(dir, "release/subtitles/final.ass"), "[Script Info]\n", "utf8");
+  await mkdir(path.join(dir, "reports/content-qa"), { recursive: true });
+  await writeFile(path.join(dir, "reports/content-qa/contact-sheet.jpg"), "sheet", "utf8");
+  await writeFile(path.join(dir, "reports/content-qa/keyframe.jpg"), "frame", "utf8");
+  await writeFile(path.join(dir, "reports/content-qa-packet.json"), "{}", "utf8");
+  await writeJsonAtomic(
+    path.join(dir, "reports/content-qa.json"),
+    {
+      version: 1,
+      model: DEFAULT_CONFIG.models.vision,
+      contextWindow: DEFAULT_CONFIG.models.visionContextWindow,
+      reviewedAt: "2026-12-20T00:00:00.000Z",
+      passed: true,
+      summary: "测试通过",
+      packetPath: "reports/content-qa-packet.json",
+      contactSheetPath: "reports/content-qa/contact-sheet.jpg",
+      keyframePaths: ["reports/content-qa/keyframe.jpg"],
+      findings: [],
+      issues: []
+    },
+    ContentQaReportSchema
+  );
   return dir;
 }
 
@@ -618,6 +664,54 @@ describe("post-render QA and release package", () => {
         code: "qa_media_hash_mismatch",
         severity: "error"
       }));
+  });
+
+  it("writes Bilibili metadata with spoiler and attribution notices without uploading", async () => {
+    const dir = await createReleaseFixture();
+    await writeJsonAtomic(
+      path.join(dir, "creative/release.json"),
+      {
+        version: 1,
+        titles: ["默认标题"],
+        description: "默认简介",
+        tags: ["动画"],
+        platforms: {
+          bilibili: {
+            title: "动画与小说结局差异：主角为何走上这条路",
+            description: "本期对比动画与小说同一段关键选择的因果。",
+            tags: ["动画解说", "小说改编", "剧情分析"]
+          }
+        }
+      },
+      ReleaseMetadataSchema
+    );
+
+    await buildReleasePackage(dir);
+
+    expect(await readFile(
+      path.join(dir, "release/metadata/bilibili/title.txt"),
+      "utf8"
+    )).toContain("动画与小说结局差异");
+    const description = await readFile(
+      path.join(dir, "release/metadata/bilibili/description.md"),
+      "utf8"
+    );
+    expect(description).toContain("本期对比动画与小说同一段关键选择的因果。");
+    expect(description).toContain("全季剧透提示");
+    expect(description).toContain("背景音乐：Artist（CC BY 4.0）");
+    expect(description).toContain("不会自动上传到哔哩哔哩或任何其他平台");
+    expect((await readFile(
+      path.join(dir, "release/metadata/bilibili/tags.txt"),
+      "utf8"
+    )).trim().split("\n")).toEqual(["动画解说", "小说改编", "剧情分析"]);
+    expect(await readFile(
+      path.join(dir, "release/metadata/bilibili/upload-checklist.md"),
+      "utf8"
+    )).toContain("不会自动上传到哔哩哔哩");
+    expect(await readFile(
+      path.join(dir, "release/cover/cover.meta.json"),
+      "utf8"
+    )).toContain("\"sha256\"");
   });
 
   it("builds chapter and source appendices deterministically", () => {

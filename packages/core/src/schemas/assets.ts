@@ -27,6 +27,16 @@ export const AssetProvenanceSchema = z.object({
   }
 });
 
+export const AudioPlacementSchema = z.object({
+  startBeatId: z.string().min(1),
+  endBeatId: z.string().min(1),
+  volume: z.number().min(0).max(1),
+  fadeInSeconds: z.number().nonnegative().optional(),
+  fadeOutSeconds: z.number().nonnegative().optional(),
+  duckUnderVoice: z.boolean().optional(),
+  mood: z.string().min(1).optional()
+}).strict();
+
 export const AssetEntrySchema = z.object({
   id: z.string().min(1),
   shotId: z.string().min(1).nullable(),
@@ -37,7 +47,8 @@ export const AssetEntrySchema = z.object({
   path: z.string().min(1),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   durationSeconds: z.number().positive().optional(),
-  provenance: AssetProvenanceSchema
+  provenance: AssetProvenanceSchema,
+  audioPlacement: AudioPlacementSchema.optional()
 }).strict();
 
 export const MissingAssetSchema = z.object({
@@ -62,7 +73,9 @@ export const VoiceSegmentTimingSchema = z.object({
   endSeconds: z.number().positive(),
   durationSeconds: z.number().positive(),
   status: z.enum(["ok", "failed"]),
-  error: z.string().optional()
+  error: z.string().optional(),
+  inputHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  voiceFingerprint: z.string().min(1).optional()
 }).strict().superRefine((segment, ctx) => {
   if (segment.endSeconds <= segment.startSeconds) {
     ctx.addIssue({
@@ -77,7 +90,32 @@ export const VoiceTimingSchema = z.object({
   version: z.literal(1),
   provider: z.literal("indextts"),
   segments: z.array(VoiceSegmentTimingSchema),
-  totalDurationSeconds: z.number().nonnegative()
+  totalDurationSeconds: z.number().nonnegative(),
+  voiceFingerprint: z.string().min(1).optional()
+}).strict();
+
+export const VoiceAuditionSegmentSchema = z.object({
+  id: z.string().min(1),
+  beatId: z.string().min(1),
+  text: z.string().min(1),
+  path: z.string().min(1),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  durationSeconds: z.number().positive()
+}).strict();
+
+export const VoiceAuditionSchema = z.object({
+  version: z.literal(1),
+  provider: z.literal("indextts"),
+  voiceFingerprint: z.string().min(1),
+  profile: z.object({
+    gender: z.enum(["male", "female", "neutral", "unspecified"]),
+    ageRange: z.enum(["young", "adult", "mature", "elderly", "unspecified"]),
+    description: z.string()
+  }).strict(),
+  status: z.enum(["pending", "approved", "rejected"]),
+  createdAt: z.string().datetime(),
+  approvedAt: z.string().datetime().nullable(),
+  segments: z.array(VoiceAuditionSegmentSchema).min(1)
 }).strict();
 
 export const SubtitleCueSchema = z.object({
@@ -124,7 +162,11 @@ export const TimelineAudioSchema = z.object({
   path: z.string().min(1),
   startSeconds: z.number().nonnegative(),
   endSeconds: z.number().positive(),
-  volume: z.number().min(0).max(1)
+  volume: z.number().min(0).max(1),
+  fadeInSeconds: z.number().nonnegative().optional(),
+  fadeOutSeconds: z.number().nonnegative().optional(),
+  duckUnderVoice: z.boolean().optional(),
+  mood: z.string().min(1).optional()
 }).strict().refine((value) => value.endSeconds > value.startSeconds, {
   message: "endSeconds must exceed startSeconds",
   path: ["endSeconds"]
@@ -139,7 +181,12 @@ export const TimelineSchema = z.object({
   shots: z.array(TimelineShotSchema),
   audio: z.array(TimelineAudioSchema),
   subtitles: z.array(SubtitleCueSchema),
-  clipStats: ClipStatsSchema
+  clipStats: ClipStatsSchema,
+  ducking: z.object({
+    depthDb: z.number().min(0).max(30),
+    attackSeconds: z.number().nonnegative(),
+    releaseSeconds: z.number().nonnegative()
+  }).strict().optional()
 }).strict();
 
 export const QaReportSchema = z.object({
@@ -153,6 +200,7 @@ export const QaReportSchema = z.object({
 export type ClipStats = z.infer<typeof ClipStatsSchema>;
 export type AssetManifest = z.infer<typeof AssetManifestSchema>;
 export type VoiceTiming = z.infer<typeof VoiceTimingSchema>;
+export type VoiceAudition = z.infer<typeof VoiceAuditionSchema>;
 export type SubtitleFile = z.infer<typeof SubtitleFileSchema>;
 export type TimelineAudio = z.infer<typeof TimelineAudioSchema>;
 export type Timeline = z.infer<typeof TimelineSchema>;

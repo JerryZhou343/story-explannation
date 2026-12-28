@@ -4,6 +4,7 @@ import path from "node:path";
 import { z } from "zod";
 import { describe, expect, it } from "vitest";
 import {
+  ProjectStateSchema,
   approveGate,
   completeStage,
   createInitialState,
@@ -102,5 +103,55 @@ describe("project state machine", () => {
 
     await expect(readJsonFileWithFallback(target, schema)).resolves.toEqual({ value: 1 });
     expect(JSON.parse(await readFile(target, "utf8"))).toEqual({ value: 1 });
+  });
+
+  it("migrates legacy state files that predate the cover stage and gate", () => {
+    const pending = createInitialState("demo", "2026-12-20T00:00:00.000Z");
+    const legacyPending = structuredClone(pending) as unknown as {
+      stages: Record<string, unknown>;
+      gates: Record<string, unknown>;
+    };
+    delete legacyPending.stages.cover;
+    delete legacyPending.gates.cover;
+
+    const migratedPending = ProjectStateSchema.parse(legacyPending);
+    expect(migratedPending.stages.cover).toMatchObject({
+      status: "pending",
+      revision: 0,
+      artifactPaths: []
+    });
+    expect(migratedPending.gates.cover).toMatchObject({
+      status: "pending",
+      approvedRevision: null
+    });
+
+    const completed = createInitialState("demo", "2026-12-20T00:00:00.000Z");
+    completed.stages.render = {
+      ...completed.stages.render,
+      status: "complete",
+      revision: 4
+    };
+    completed.gates.render = {
+      status: "approved",
+      approvedRevision: 4,
+      approvedAt: "2026-12-20T00:05:00.000Z"
+    };
+    const legacyCompleted = structuredClone(completed) as unknown as {
+      stages: Record<string, unknown>;
+      gates: Record<string, unknown>;
+    };
+    delete legacyCompleted.stages.cover;
+    delete legacyCompleted.gates.cover;
+
+    const migratedCompleted = ProjectStateSchema.parse(legacyCompleted);
+    expect(migratedCompleted.stages.cover).toMatchObject({
+      status: "complete",
+      revision: 4,
+      artifactPaths: ["render/cover.png"]
+    });
+    expect(migratedCompleted.gates.cover).toMatchObject({
+      status: "approved",
+      approvedRevision: 4
+    });
   });
 });

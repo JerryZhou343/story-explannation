@@ -1,11 +1,18 @@
 import { z } from "zod";
 import { LicenseInfoSchema } from "./assets";
 
+export const PlatformReleaseMetadataSchema = z.object({
+  title: z.string().min(1).optional(),
+  description: z.string().min(1).optional(),
+  tags: z.array(z.string().min(1)).optional()
+}).strict();
+
 export const ReleaseMetadataSchema = z.object({
   version: z.literal(1),
   titles: z.array(z.string().min(1)).min(1),
   description: z.string().min(1),
-  tags: z.array(z.string().min(1))
+  tags: z.array(z.string().min(1)),
+  platforms: z.record(PlatformReleaseMetadataSchema).optional()
 }).strict();
 
 export const LicenseReportItemSchema = z.object({

@@ -1,21 +1,24 @@
 import { createHash, randomUUID } from "node:crypto";
 import { copyFile, readFile, rename, rm, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
-import type { ZodType } from "zod";
+import type { ZodType, ZodTypeAny, z } from "zod";
 
 export async function sha256File(filePath: string): Promise<string> {
   const content = await readFile(filePath);
   return createHash("sha256").update(content).digest("hex");
 }
 
-export async function readJsonFile<T>(filePath: string, schema: ZodType<T>): Promise<T> {
+export async function readJsonFile<T extends ZodTypeAny>(
+  filePath: string,
+  schema: T
+): Promise<z.output<T>> {
   return schema.parse(JSON.parse(await readFile(filePath, "utf8")));
 }
 
-export async function readJsonFileWithFallback<T>(
+export async function readJsonFileWithFallback<T extends ZodTypeAny>(
   filePath: string,
-  schema: ZodType<T>
-): Promise<T> {
+  schema: T
+): Promise<z.output<T>> {
   try {
     return await readJsonFile(filePath, schema);
   } catch (primaryError) {
@@ -29,11 +32,11 @@ export async function readJsonFileWithFallback<T>(
   }
 }
 
-export async function writeJsonAtomic<T>(
+export async function writeJsonAtomic<T extends ZodTypeAny>(
   filePath: string,
   value: unknown,
-  schema: ZodType<T>
-): Promise<T> {
+  schema: T
+): Promise<z.output<T>> {
   const parsed = schema.parse(value);
   await mkdir(path.dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.${randomUUID()}.tmp`;

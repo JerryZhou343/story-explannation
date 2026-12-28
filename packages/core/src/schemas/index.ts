@@ -3,5 +3,7 @@ export * from "./sources";
 export * from "./evidence";
 export * from "./creative";
 export * from "./assets";
+export * from "./cover";
+export * from "./qa";
 export * from "./source-index";
 export * from "./release";

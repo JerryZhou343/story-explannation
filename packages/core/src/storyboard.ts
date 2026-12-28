@@ -132,5 +132,68 @@ export function validateStoryboard(
     }
   }
 
+  const hasAnimeSource = shots.some((shot) => shot.visual.type === "original_clip");
+  if (hasAnimeSource) {
+    const totalPlanned = shots.reduce((sum, shot) => sum + shot.plannedSeconds, 0);
+    const originalPlanned = shots
+      .filter((shot) => shot.visual.type === "original_clip")
+      .reduce((sum, shot) => sum + shot.plannedSeconds, 0);
+    const originalRatio = totalPlanned > 0 ? originalPlanned / totalPlanned : 0;
+    const nonOriginalRatio = 1 - originalRatio;
+    if (originalRatio < config.pacing.minOriginalRatioWhenAnimeAvailable) {
+      issues.push({
+        code: "original_clip_ratio_too_low",
+        severity: "error",
+        message: `分镜原片占比 ${(originalRatio * 100).toFixed(1)}% 低于下限 ${(config.pacing.minOriginalRatioWhenAnimeAvailable * 100).toFixed(0)}%`,
+        stage: "storyboard"
+      });
+    }
+    if (nonOriginalRatio > config.pacing.maxNonOriginalRatio) {
+      issues.push({
+        code: "non_original_ratio_exceeded",
+        severity: "error",
+        message: `分镜非原片占比 ${(nonOriginalRatio * 100).toFixed(1)}% 超过上限 ${(config.pacing.maxNonOriginalRatio * 100).toFixed(0)}%`,
+        stage: "storyboard"
+      });
+    }
+
+    let runLength = 0;
+    let runStart = 0;
+    const nonOriginalShots = shots.map((shot) => shot.visual.type !== "original_clip");
+    for (let index = 0; index < shots.length; index += 1) {
+      const shot = shots[index]!;
+      if (nonOriginalShots[index]) {
+        if (runLength === 0) runStart = index;
+        runLength += 1;
+        if (shot.plannedSeconds > config.pacing.maxNonOriginalShotSeconds) {
+          issues.push({
+            code: "non_original_shot_too_long",
+            severity: "error",
+            message: `分镜非原片镜头 ${shot.id} 计划 ${shot.plannedSeconds} 秒，超过上限 ${config.pacing.maxNonOriginalShotSeconds} 秒`,
+            stage: "storyboard"
+          });
+        }
+      } else {
+        if (runLength > config.pacing.maxConsecutiveNonOriginalShots) {
+          issues.push({
+            code: "too_many_consecutive_non_original_shots",
+            severity: "error",
+            message: `分镜镜头 ${shots[runStart]!.id} 至 ${shots[index - 1]!.id} 连续 ${runLength} 个非原片镜头，超过上限 ${config.pacing.maxConsecutiveNonOriginalShots}`,
+            stage: "storyboard"
+          });
+        }
+        runLength = 0;
+      }
+    }
+    if (runLength > config.pacing.maxConsecutiveNonOriginalShots) {
+      issues.push({
+        code: "too_many_consecutive_non_original_shots",
+        severity: "error",
+        message: `分镜镜头 ${shots[runStart]!.id} 至 ${shots.at(-1)!.id} 连续 ${runLength} 个非原片镜头，超过上限 ${config.pacing.maxConsecutiveNonOriginalShots}`,
+        stage: "storyboard"
+      });
+    }
+  }
+
   return issues;
 }
